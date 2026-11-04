@@ -1,0 +1,221 @@
+"""Agent-in-the-loop SCIP harness. One SCIP run; pause every N nodes, dump state, wait, hot-reload the policy.
+
+The policy is a Python file exposing
+  separate(model, stats) -> [(coefs, lhs, rhs), ...]   coefs = [(transformed var, coef), ...]
+  branch(model, stats, cands, sols) -> var or None
+  probe(model, stats) -> dict                          (optional; written into each head.json)
+SCIP calls separate() as a separator (every LP round, every node) and branch() as a branching rule.
+Exceptions raised by the policy are recorded in stats["policy_errors"] and never stop the solve.
+
+Per pause k writes OUT/dump_<k>/:
+  head.json     nodes, open nodes, LP iterations, bounds, gap, solving time, agent counters, probe output
+  stats.txt     full SCIP statistics (separators, heuristics, branching, LP, propagators)
+  nodes.tsv     every node since last pause: number, depth, lowerbound, LP obj, n_frac, branching path
+  open.tsv      open nodes: number, depth, lowerbound
+  incumbent.tsv nonzero values of the best solution
+then prints "PAUSED k" and waits until the file OUT/go_<k> exists, re-loads the policy file and resumes.
+Written once (only when pausing): OUT/model.lp, OUT/rootlp.tsv (var, value, redcost), OUT/rootduals.tsv.
+At the end writes OUT/final.json and prints "FINAL {...}".
+limits/time bounds SCIP's solving time; time spent paused is not counted with --clock cpu.
+
+Usage:
+  python -m agentbnb.harness INSTANCE --policy PATH.py --out DIR [--pause-every N] [--seed S]
+                             [--time-limit T] [--clock cpu|wall]
+Before the policy is loaded, AGENTBNB_INSTANCE is set to the absolute instance path.
+"""
+import argparse
+import importlib.util
+import json
+import os
+import time
+from pathlib import Path
+
+from pyscipopt import SCIP_EVENTTYPE, SCIP_RESULT, Branchrule, Eventhdlr, Model, Sepa
+
+
+def load_policy(path):
+    spec = importlib.util.spec_from_file_location("agent_policy", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class Run:
+    """Shared state for one solve: output dir, pause interval, counters, current policy module."""
+
+    def __init__(self, out, pause_every, policy_path):
+        self.out, self.pause_every, self.policy_path = out, pause_every, policy_path
+        self.stats = dict(my_cuts=0, my_cut_rounds=0, my_branches=0, node_rows=[], root_done=False,
+                          policy_errors=[])
+        self.policy = load_policy(policy_path)
+
+    def guarded(self, fn, default, *a):
+        try:
+            return fn(*a)
+        except Exception as e:  # agent code bugs must not kill the solve
+            if len(self.stats["policy_errors"]) < 50:
+                self.stats["policy_errors"].append(repr(e))
+            return default
+
+    def reload(self):
+        try:
+            self.policy = load_policy(self.policy_path)
+        except Exception as e:  # keep the previous policy if the edited file does not load
+            if len(self.stats["policy_errors"]) < 50:
+                self.stats["policy_errors"].append("reload: " + repr(e))
+            print("RELOAD_FAILED", repr(e), flush=True)
+
+
+class AgentSepa(Sepa):
+    def __init__(self, run):
+        self.run = run
+
+    def sepaexeclp(self):
+        run, stats, out = self.run, self.run.stats, self.run.out
+        m = self.model
+        if not stats["root_done"] and m.getDepth() == 0 and run.pause_every:
+            with open(out / "rootlp.tsv", "w") as f:
+                f.write("var\tvalue\tredcost\n")
+                for v in m.getVars(transformed=True):
+                    f.write(f"{v.name}\t{m.getSolVal(None, v):.6g}\t{run.guarded(m.getVarRedcost, float('nan'), v):.6g}\n")
+            with open(out / "rootduals.tsv", "w") as f:
+                f.write("cons\tdual\n")
+                for c in m.getConss():
+                    if c.getConshdlrName() != "linear":
+                        continue
+                    f.write(f"{c.name}\t{run.guarded(m.getDualsolLinear, float('nan'), c):.6g}\n")
+            stats["root_done"] = True
+        cuts = run.guarded(run.policy.separate, [], m, stats) or []
+        added = 0
+        for coefs, lhs, rhs in cuts:
+            row = m.createEmptyRowSepa(self, "agent", lhs=lhs, rhs=rhs, local=False, removable=True)
+            m.cacheRowExtensions(row)
+            for v, a in coefs:
+                m.addVarToRow(row, v, a)
+            m.flushRowExtensions(row)
+            if m.isCutEfficacious(row):
+                m.addCut(row)
+                added += 1
+            m.releaseRow(row)
+        stats["my_cut_rounds"] += 1
+        stats["my_cuts"] += added
+        return {"result": SCIP_RESULT.SEPARATED if added else SCIP_RESULT.DIDNOTFIND}
+
+
+class AgentBranch(Branchrule):
+    def __init__(self, run):
+        self.run = run
+
+    def branchexeclp(self, allowaddcons):
+        run = self.run
+        cands, sols, fracs, *_ = self.model.getLPBranchCands()
+        v = run.guarded(run.policy.branch, None, self.model, run.stats, cands, sols)
+        if v is None:
+            return {"result": SCIP_RESULT.DIDNOTRUN}
+        self.model.branchVar(v)
+        run.stats["my_branches"] += 1
+        return {"result": SCIP_RESULT.BRANCHED}
+
+
+class Pauser(Eventhdlr):
+    def __init__(self, run):
+        self.run = run
+
+    def eventinit(self):
+        self.model.catchEvent(SCIP_EVENTTYPE.NODESOLVED, self)
+        self.next = self.run.pause_every
+
+    def eventexec(self, event):
+        m, every = self.model, self.run.pause_every
+        node = event.getNode()
+        if every:
+            try:
+                vs, bs, ts = node.getParentBranchings() or ([], [], [])
+                path = ";".join(f"{v.name}{'<=' if t == 1 else '>='}{b:g}" for v, b, t in zip(vs, bs, ts))
+            except Exception:
+                path = ""
+            nfrac = m.getNLPBranchCands() if m.getLPSolstat() == 1 else -1
+            lpobj = m.getLPObjVal() if m.getLPSolstat() == 1 else float("nan")
+            self.run.stats["node_rows"].append(
+                f"{node.getNumber()}\t{node.getDepth()}\t{node.getLowerbound():.6g}\t{lpobj:.6g}\t{nfrac}\t{path}")
+        if every and m.getNNodes() >= self.next:
+            self.next += every
+            m.interruptSolve()
+
+
+def dump(run, m, k):
+    stats = run.stats
+    d = run.out / f"dump_{k}"
+    d.mkdir(exist_ok=True)
+    m.writeStatistics(str(d / "stats.txt"))
+    (d / "nodes.tsv").write_text("node\tdepth\tlowerbound\tlpobj\tnfrac\tbranch_path\n" + "\n".join(stats["node_rows"]))
+    stats["node_rows"] = []
+    leaves, children, siblings = m.getOpenNodes()
+    (d / "open.tsv").write_text("node\tdepth\tlowerbound\n" + "\n".join(
+        f"{n.getNumber()}\t{n.getDepth()}\t{n.getLowerbound():.6g}" for n in list(leaves) + list(children) + list(siblings)))
+    if m.getNSols():
+        s = m.getBestSol()
+        (d / "incumbent.tsv").write_text("var\tvalue\n" + "\n".join(
+            f"{v.name}\t{m.getSolVal(s, v):.6g}" for v in m.getVars() if abs(m.getSolVal(s, v)) > 1e-9))
+    policy = run.policy
+    probe = run.guarded(policy.probe, {"error": "probe failed"}, m, stats) if hasattr(policy, "probe") else {}
+    head = dict(pause=k, nodes=m.getNNodes(), open=m.getNNodesLeft(), lp_iters=m.getNLPIterations(),
+                dual=m.getDualbound(), primal=m.getPrimalbound(), gap=m.getGap(), solving_time=round(m.getSolvingTime(), 2),
+                my_cuts=stats["my_cuts"], my_cut_rounds=stats["my_cut_rounds"], my_branches=stats["my_branches"],
+                policy_errors=stats["policy_errors"][-10:], probe=probe)
+    (d / "head.json").write_text(json.dumps(head, indent=1, default=str))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m agentbnb.harness", description=__doc__.split("\n")[0])
+    ap.add_argument("instance", help="MPS/LP file readable by SCIP")
+    ap.add_argument("--policy", required=True, help="policy .py file (re-loaded from this path at every pause)")
+    ap.add_argument("--out", required=True, help="output directory (dumps, go files, final.json)")
+    ap.add_argument("--pause-every", type=int, default=0, help="pause every N nodes; 0 = never pause (default)")
+    ap.add_argument("--seed", type=int, default=0, help="randomization/randomseedshift (default 0)")
+    ap.add_argument("--time-limit", type=float, default=60.0, help="limits/time in seconds (default 60)")
+    ap.add_argument("--clock", choices=["cpu", "wall"], default="cpu", help="timing/clocktype (default cpu)")
+    a = ap.parse_args(argv)
+
+    instance = Path(a.instance).resolve()
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    os.environ["AGENTBNB_INSTANCE"] = str(instance)
+    run = Run(out, a.pause_every, str(Path(a.policy).resolve()))
+
+    m = Model()
+    m.hideOutput()
+    m.readProblem(str(instance))
+    if a.pause_every:
+        m.writeProblem(str(out / "model.lp"))
+    m.setParam("randomization/randomseedshift", a.seed)
+    m.setParam("limits/time", a.time_limit)
+    m.setParam("timing/clocktype", 1 if a.clock == "cpu" else 2)
+    m.includeSepa(AgentSepa(run), "agentsepa", "agent cuts", priority=100000, freq=1, maxbounddist=1.0)
+    m.includeBranchrule(AgentBranch(run), "agentbranch", "agent branching", priority=1000000, maxdepth=-1, maxbounddist=1.0)
+    m.includeEventhdlr(Pauser(run), "pauser", "pause every k nodes")
+    k = 0
+    while True:
+        m.optimize()
+        if m.getStatus() != "userinterrupt":
+            break
+        k += 1
+        dump(run, m, k)
+        print("PAUSED", k, flush=True)
+        go = out / f"go_{k}"
+        while not go.exists():
+            time.sleep(0.3)
+        run.reload()
+
+    stats = run.stats
+    final = dict(status=m.getStatus(), primal=m.getPrimalbound(), dual=m.getDualbound(), gap=m.getGap(),
+                 nodes=m.getNTotalNodes(), lp_iters=m.getNLPIterations(), solve_time=round(m.getSolvingTime(), 2),
+                 pauses=k, my_cuts=stats["my_cuts"], my_branches=stats["my_branches"],
+                 policy_errors=len(stats["policy_errors"]))
+    (out / "final.json").write_text(json.dumps(final, indent=1))
+    print("FINAL", final, flush=True)
+    return final
+
+
+if __name__ == "__main__":
+    main()

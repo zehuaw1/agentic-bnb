@@ -1,0 +1,177 @@
+# AGENTS.md: orientation for agents working on this repo
+
+This repo studies **how an LLM agent behaves when placed inside a running
+branch-and-bound solve**, and when it helps.
+- SCIP pauses at fixed points.
+- The agent reads rich dumps of the solver state and edits a Python policy
+  (cuts, branching, probes; primal heuristics are planned).
+- The same solve resumes with the new policy hot-reloaded.
+
+It is a 6.C571 (MIT, Optimization, Fall 2026) term project in the research
+category. The final report is due December 7, 2026.
+
+## Status (November 4, 2026)
+
+- **Pilots are done.** See `docs/FINDINGS.md`. Headline: the agent reliably
+  finds the structure and writes valid cuts, but on default SCIP its cuts add
+  nothing to the bound. We can explain why (implication analysis, LP-duality
+  absorption).
+- **The experimental design is revised after an independent review.** See
+  `docs/DESIGN.md`.
+- **The main experiments have not started.** Week-1 infrastructure is still
+  missing:
+  - budget-fraction pauses;
+  - a `heuristic` hook;
+  - an information facade that limits what hooks can see per condition;
+  - hook time limits and cut logging;
+  - an Agent SDK driver that runs agents with fixed prompts and budgets.
+
+## Read in this order
+
+1. `README.md`: layout and quickstart.
+2. `docs/FINDINGS.md`: what each pilot did, the numbers, and which script made
+   them.
+3. `docs/DESIGN.md`: research questions, experiments, metrics, fairness rules,
+   timeline. **This is the plan to follow.**
+4. `src/agentbnb/harness.py`: the in-solve loop and the dump format.
+5. One example policy: `policies/lot_sizing/ls_root_only.py`.
+
+## Core concepts
+
+- **Session.** One SCIP solve with an agent in the loop.
+- **Pause.** The harness interrupts the solve and writes `OUT/dump_k/`:
+  - `head.json`: bounds, gap, nodes, policy errors, probe output;
+  - `stats.txt`: full SCIP statistics;
+  - `nodes.tsv`: node log with branching paths;
+  - `open.tsv`: open-node bounds;
+  - `incumbent.tsv`;
+  - written once: `model.lp`, `rootlp.tsv`, `rootduals.tsv`.
+
+  The harness then blocks until the file `OUT/go_k` exists, reloads the policy
+  file and resumes the same solve.
+- **Policy.** A Python file that may define:
+  - `separate(model, stats) -> [(coefs, lhs, rhs)]`, where `coefs` is a list of
+    `(transformed_var, coef)`;
+  - `branch(model, stats, cands, sols) -> var | None`;
+  - `probe(model, stats) -> dict`.
+
+  `stats` is a dict that persists across reloads. Policies find the instance
+  through the environment variable `AGENTBNB_INSTANCE`.
+- **Replay.** Run a frozen policy with no pauses over many seeds and fresh
+  instances. This is the main quantitative evidence; single sessions are
+  anecdotes.
+
+## Rules that must hold in any experiment
+
+**Validity.**
+- Every cut must be valid for **all** integer-feasible solutions, not just
+  good ones.
+- Write the validity argument in the policy docstring, and check cuts against
+  every feasible solution found and against the true optimum.
+- An empirical check shows a cut is objective-preserving, not that it is
+  valid. Do not confuse the two.
+
+**Budget.**
+- Default: SCIP's **CPU clock** (`--clock cpu`). Hooks run in the same process,
+  so their compute is charged automatically.
+- Do not use wall-clock comparisons from a loaded machine.
+- Report LP iterations and nodes as deterministic secondary measures.
+
+**No free compute.** Anything that affects the solve, such as subproblem solves
+or heuristics, must run inside a hook. Do not solve subproblems at pause time
+and paste the results in.
+
+**Fair comparisons.**
+- Compared arms run with the same parallelism (at most 3 solver processes at
+  a time on the laptop) and paired seeds.
+- Default SCIP's spread across seeds is the noise floor. Claim nothing inside
+  it.
+
+**Artifacts.**
+- Agent-written policies are research artifacts. Don't edit them in place:
+  copy to a new version.
+- Agents may not change SCIP parameters unless the design says so.
+
+## Running things
+
+```bash
+# make instances (see scripts/make_instances.sh for every instance used so far)
+python generators/lot_sizing.py 15 30 1 0.92 instances/ls_15_30_s1.mps
+
+# plain solve with a policy, no pauses, 60 s CPU budget
+PYTHONPATH=src python -m agentbnb.harness instances/ls_15_30_s1.mps \
+  --policy policies/noop.py --out runs/test --pause-every 0 --seed 0 --time-limit 60
+
+# replay a frozen policy
+scripts/replay.sh policies/lot_sizing/ls_root_only.py instances/ls_15_30_s1.mps 0 60
+```
+
+Use `uv` for Python (`uv sync`, `uv run`). Keep each solver process under
+about 6 GB of memory.
+
+## Being the in-loop agent
+
+1. Start the harness in the background with `--pause-every N`.
+2. Wait for `OUT/dump_k/head.json`, using a small Python wait loop.
+3. Read the dumps. The agent's advantage is reading a lot, so read the model,
+   `stats.txt` and the node log, not just `head.json`.
+4. Write a new policy version. Save each version, e.g. `policy_v3.py`, and
+   make the live policy file point to it.
+5. `touch OUT/go_k`.
+6. Check `head.json` `policy_errors` at the next pause. Exceptions in hooks are
+   caught and logged silently.
+
+## Known pitfalls
+
+These were all hit in pilots.
+
+**Variables.**
+- Presolve removes or aggregates variables. Use
+  `model.getTransformedVar(orig)`; `getSolVal(None, orig)` works for values.
+- Don't assume every original variable is an active column.
+
+**Policy state.**
+- `stats` survives reloads. A cache built by an older policy version can hide
+  new code: version your cache keys.
+- Initialize every counter you increment. A fresh replay starts with an empty
+  `stats`.
+
+**Cuts.**
+- Forcing thousands of cuts in during the solve can *lower* SCIP's root bound,
+  by crowding the LP. Let SCIP's efficacy filter and cut selector act. Measure
+  before assuming more cuts help.
+- HiGHS `addRow` rejects rows with duplicate column indices; SCIP sums them.
+  The window cuts in `policies/lot_sizing/window_v3.py` and `window_v4.py`
+  have this bug (exit inventory appears twice).
+- After cuts enter the LP, balance-row duals can drop to 0 because the value
+  moves to the cut duals. Price with all duals, not just the original rows'.
+
+**Running processes.**
+- Wait loops that launch processes can run away (one pilot started 9 solvers
+  at once). Cap parallelism with `xargs -P`.
+- Policies loaded by path need their own directory on `sys.path` for sibling
+  imports.
+
+## Where things go
+
+| Content | Location |
+|---|---|
+| New run outputs | `runs/` (git-ignored) |
+| Summaries worth keeping | `results/`, as small CSV/JSON |
+| A new finding | A new section in `docs/FINDINGS.md`: setup, numbers, script, conclusion |
+| Changes to the plan | `docs/DESIGN.md`, with the reason |
+
+## Next steps (from docs/DESIGN.md §7)
+
+1. Harness:
+   - pauses at 25/50/75% of the CPU budget;
+   - a `heuristic` hook using `trySol`;
+   - an information facade per condition;
+   - hook time limits;
+   - per-cut logging with node bounds.
+2. Agent driver with the Claude Agent SDK: fixed prompts, `max_turns`, token
+   budget, transcript logging.
+3. A multi-dimensional knapsack generator (negative control). Solve each
+   instance to optimality offline.
+4. A pre-registered codebook and predictions.
+5. E4: the absorption theory section, which needs no agents and can start now.

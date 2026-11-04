@@ -1,0 +1,60 @@
+{
+  "instance": "instance.mps",
+  "rows": 12552,
+  "cols": 39036,
+  "nnz": 112014,
+  "highspy_version": "1.15.1",
+  "machine": "Apple M4 Pro, 14 cores, 48 GB",
+  "threads_note": "HiGHS threads option left at default 0 (automatic); each config run once, sequentially, wall-clock of h.run() after h.readModel()",
+  "optimal_objective": 10850003.944371467,
+  "optimal_objective_repr": "10850003.944371467",
+  "runs": {
+    "default": {
+      "options": {},
+      "time_s": 3.409,
+      "status": "Optimal",
+      "objective": 10850003.944371467,
+      "objective_repr": "10850003.944371467",
+      "simplex_iterations": 26859,
+      "ipm_iterations": 0,
+      "pdlp_iterations": 0
+    },
+    "simplex": {
+      "options": {
+        "solver": "simplex"
+      },
+      "time_s": 3.45,
+      "status": "Optimal",
+      "objective": 10850003.944371467,
+      "objective_repr": "10850003.944371467",
+      "simplex_iterations": 26859,
+      "ipm_iterations": 0,
+      "pdlp_iterations": 0
+    },
+    "ipm": {
+      "options": {
+        "solver": "ipm"
+      },
+      "time_s": 1.609,
+      "status": "Optimal",
+      "objective": 10850003.944371458,
+      "objective_repr": "10850003.944371458",
+      "simplex_iterations": 0,
+      "ipm_iterations": 57,
+      "pdlp_iterations": 0
+    },
+    "pdlp": {
+      "options": {
+        "solver": "pdlp",
+        "time_limit": 60.0
+      },
+      "time_s": 47.203,
+      "status": "Optimal",
+      "objective": 10850005.966938186,
+      "objective_repr": "10850005.966938186",
+      "simplex_iterations": 0,
+      "ipm_iterations": 0,
+      "pdlp_iterations": 173880
+    }
+  }
+}
