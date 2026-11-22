@@ -1,0 +1,92 @@
+% !TeX program = pdflatex
+\documentclass[11pt,a4paper]{article}
+
+\title{An AI Agent Inside Branch-and-Bound}
+\author{Avril Cui, Zehua Wang, Yibo Cheng}
+\newcommand{\coursename}{6.C571 Optimization \,\textperiodcentered\, Interim report}
+
+% Typography
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amsthm}
+\usepackage[p,lf,scaled=1.04]{cochineal}
+\usepackage[cochineal,vvarbb,cmintegrals]{newtxmath}
+\usepackage[varqu,varl,scaled=0.94]{zi4}
+\usepackage{mathtools}
+\usepackage[stretch=10,shrink=10,letterspace=50]{microtype}
+
+% Page layout (tightened further so the expanded report fits one page)
+\usepackage{geometry}
+\geometry{textwidth=166mm,hcentering,top=12mm,bottom=12mm,
+  headheight=0pt,headsep=0pt,footskip=0pt}
+\linespread{1.0}
+\setlength{\parindent}{1.5em}
+\setlength{\parskip}{0pt plus 1pt}
+\setlength{\emergencystretch}{3em}
+\frenchspacing
+\raggedbottom
+\clubpenalty=10000
+\widowpenalty=10000
+
+\usepackage{xcolor}
+\definecolor{cwMuted}{HTML}{555555}
+
+\usepackage[shortlabels]{enumitem}
+\setlist[enumerate]{labelindent=0pt,labelwidth=1.6em,labelsep=0.5em,
+  leftmargin=!,align=right,topsep=3pt,itemsep=1pt,parsep=0pt}
+\setlist[enumerate,1]{label=(\arabic*)}
+
+% Headings
+\usepackage{titlesec}
+\titleformat{\section}{\fontsize{12.5}{15}\selectfont\scshape\lsstyle\raggedright}{\thesection}{0.75em}{}
+\titlespacing*{\section}{0pt}{6pt plus 2pt minus 1pt}{2pt}
+
+% Title and page furniture
+\usepackage{fancyhdr}
+\usepackage[hidelinks,unicode]{hyperref}
+\makeatletter
+\newcommand{\ifcourse}[1]{\if\relax\detokenize\expandafter{\coursename}\relax\else#1\fi}
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancypagestyle{plain}{\fancyhf{}}
+\renewcommand{\maketitle}{%
+  \par\thispagestyle{plain}%
+  \begingroup
+  \setlength{\parskip}{0pt}%
+  \noindent\rule{\textwidth}{3pt}\par
+  \vspace{7pt}%
+  \centering
+  {\fontsize{18}{22}\selectfont\scshape\lsstyle\@title\par}%
+  \vspace{7pt}%
+  {\normalsize\@author\par}%
+  \ifcourse{\vspace{2pt}{\small\itshape\coursename\par}}%
+  \vspace{7pt}%
+  \noindent\rule{\textwidth}{0.6pt}\par
+  \endgroup
+  \par\addvspace{3pt}%
+  \hypersetup{pdftitle={\@title},pdfauthor={\@author}}%
+  \@afterindentfalse\@afterheading
+}
+\makeatother
+
+\begin{document}
+\maketitle
+
+\section*{Problem}
+MIP solvers like SCIP run the same cuts, branching rules, and heuristics on every model and don't know what the model means. LLM agents can read a model and a solver log, then write code for one specific instance. We want to understand what happens when we put an agent inside a running branch-and-bound solve. The solver pauses a few times; the agent reads the solver state and rewrites its own cut, branching, and primal heuristic code, and the same solve continues. Every cut the agent adds must be provably valid, so SCIP still certifies the optimum. Our goal is to understand, with optimization theory, what the agent actually does in this loop and when it helps, more than to win a benchmark. We focus on three questions: (1) Are the agent's cuts already implied by SCIP's own cuts, or do they add new strength? (2) Does reading the instance data change what the agent writes, compared to only knowing the problem class? (3) Can the agent help on the primal side, with heuristics that find good solutions faster? Do two agents, one working on the primal side and one on the dual side, or two agents that pick their own roles, do better than one agent with the same budget?
+
+We moved here from our registered topic, learned warm starts for simplex, after early tests showed that warm starts are fragile: an optimal basis with 10\% of its columns corrupted made simplex 5$\times$ slower than no warm start.
+
+\section*{Data}
+We generate our own instances so we control difficulty and can solve each one to optimality offline. Our main family is multi-item capacitated lot sizing with setup times, which has rich structure, and multi-dimensional knapsack is a control with almost no structure. Instances are sized so that default SCIP leaves about a 1\% gap within our budget. Variables have generic names and the agent never sees the generator, so it has to infer the structure itself.
+
+\section*{Methods}
+We built a Python harness around SCIP through PySCIPOpt that calls the agent's cut and branching code at every node; we are adding a heuristic hook and pauses at fixed fractions of a CPU-time budget, which also counts any computation the agent's code does. We compare against default SCIP over many seeds and against a textbook cut policy we write ourselves. To measure overlap, we compare the root gap closed by SCIP's cuts, by the agent's cuts, and by both, and we turn SCIP's cuts off to see how much of their effect the agent recovers from the raw matrix alone. For each agent cut, we also solve an LP that checks whether SCIP's root relaxation already implies it. Agent sessions are noisy, so we also rerun each agent's final code on many seeds and fresh instances.
+
+\section*{Expected results}
+In our first tests on lot sizing, given only the unlabeled matrix, the agent identified the structure and wrote valid (l,S) inequalities. But SCIP's generic cuts already reach a slightly higher root bound, and adding all the agent's cuts moves it by less than 0.01\%. Most of these cuts are not implied by SCIP's relaxation; they just cut off parts of the LP that don't matter for the objective. When we asked it to use the instance data, it built decomposition-style cuts over time windows, and the LP absorbed them by moving inventory across the window boundaries, which we can explain with LP duality. We expect the agent to help mostly where generic cuts are weak, and possibly on the primal side, which we have not tested yet.
+
+\section*{Practical implications}
+For anyone using LLMs to extend a solver, our results should show where that effort pays off and where the solver already covers it, for example on primal heuristics rather than new cuts. The overlap and implication tests are also a simple check of whether a new cut family adds anything. More broadly, our harness, fairness rules and overlap tests lay a foundation for future work on developing solvers with LLM agents, whether the goal is faster solves or better solutions.
+
+\end{document}
