@@ -60,6 +60,10 @@ Run on an otherwise idle machine. Times are for an Apple M-series laptop.
 | Absorption (Table absorption; Figure absorption) | `cd analysis/absorb && ../../.venv/bin/python iterate.py --instance ../../instances/ls_15_30_s1.mps --out ../../results/absorb plain` (and `ls`; `iterate_cg.py` the same) | `results/absorb/*.json` | ~30 min |
 | All tables and figures | `.venv/bin/python analysis/report/make_tables.py && .venv/bin/python analysis/report/make_figures.py` | `results/tables/`, `results/figures/` | seconds |
 
+On MIT's Engaging cluster, the long runs (`experiments/run_overnight.sh`) go in one Slurm job on a single
+node, so every arm runs on the same CPU: see the setup lines at the top of `experiments/engaging.sbatch`, then
+`sbatch experiments/engaging.sbatch`. The CPU model used is written to `results/machine.txt`; report it.
+
 Implication test (needs the root-closure run first, for `lp_loop.json`):
 
 ```bash

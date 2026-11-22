@@ -85,8 +85,10 @@ def main(argv=None):
     ap.add_argument("--collect", action="store_true", help="skip running; only rebuild the CSV")
     a = ap.parse_args(argv)
     if not a.collect:
-        jobs = [(Path(p).resolve(), Path(i).resolve(), s) for p in a.policies for i in a.instances
-                for s in parse_seeds(a.seeds)]
+        # Interleaved: all policies of one (seed, instance) are queued together, so with many solves in
+        # parallel every arm meets the same machine load (memory bandwidth, cache, turbo) at the same time.
+        jobs = [(Path(p).resolve(), Path(i).resolve(), s) for s in parse_seeds(a.seeds) for i in a.instances
+                for p in a.policies]
         missing = [str(p) for p in {j[1] for j in jobs} if not p.exists()]
         if missing:
             sys.exit(f"missing instances (run experiments/make_instances.sh): {missing}")

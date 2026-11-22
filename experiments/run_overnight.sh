@@ -14,6 +14,11 @@ JOBS="${1:-3}"
 PY=.venv/bin/python
 [ -x "$PY" ] || { echo "run 'uv sync --extra report' first"; exit 1; }
 mkdir -p runs
+# numpy/HiGHS must not start their own threads: every solve gets one core
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+{ echo "host: $(hostname)"; echo "date: $(date)"; echo "jobs: $JOBS"
+  (lscpu 2>/dev/null | grep -E "Model name|^CPU\(s\)|Thread|Socket") || sysctl -n machdep.cpu.brand_string 2>/dev/null
+  echo "slurm job: ${SLURM_JOB_ID:-none}, cpus: ${SLURM_CPUS_PER_TASK:-n/a}"; } > results/machine.txt
 
 echo "== 1/4 benchmark  $(date)"
 experiments/run_benchmark.sh "$JOBS" 2>&1 | tee runs/benchmark.log
