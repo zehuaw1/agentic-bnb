@@ -18,3 +18,4 @@ writeups/*.log
 writeups/*.out
 writeups/*.pdf
 results/optima.lock
+logs/

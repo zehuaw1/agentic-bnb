@@ -11,8 +11,9 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
 JOBS="${1:-3}"
-PY=.venv/bin/python
-[ -x "$PY" ] || { echo "run 'uv sync --extra report' first"; exit 1; }
+PY="${PYTHON:-.venv/bin/python}"   # on Engaging: PYTHON=python inside the conda env (experiments/engaging/)
+command -v "$PY" >/dev/null || { echo "no python at $PY: run 'uv sync --extra report' or set PYTHON"; exit 1; }
+export PYTHON="$PY"
 mkdir -p runs
 # numpy/HiGHS must not start their own threads: every solve gets one core
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
@@ -38,10 +39,11 @@ fi
 
 echo "== 3/4 absorption (column generation)  $(date)"
 # rounds, pricing time limit (s), CG iterations per window; results overwrite results/absorb/logcg_*.json
+PYABS="$(command -v "$PY" | sed "s#^\([^/]\)#$REPO/\1#")"   # absolute path: the step runs from analysis/absorb
 if [ ! -f runs/absorb_cg.done ]; then
   (cd analysis/absorb && \
-   "../../$PY" iterate_cg.py --instance ../../instances/ls_15_30_s1.mps --out ../../results/absorb plain 4 2 80 && \
-   "../../$PY" iterate_cg.py --instance ../../instances/ls_15_30_s1.mps --out ../../results/absorb ls 2 2 80) \
+   "$PYABS" iterate_cg.py --instance ../../instances/ls_15_30_s1.mps --out ../../results/absorb plain 4 2 80 && \
+   "$PYABS" iterate_cg.py --instance ../../instances/ls_15_30_s1.mps --out ../../results/absorb ls 2 2 80) \
    2>&1 | tee runs/absorb_cg.log && touch runs/absorb_cg.done
 fi
 
