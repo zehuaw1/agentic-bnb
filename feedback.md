@@ -1,0 +1,12 @@
+TA Feedback
+- how to prove a cut is valid, how to certify it?
+    - need to clarify this
+- have enough technical content, just need to clarify the details more
+- he likes most cuts are not implied by sci, for thsi project no need impressive result, but expand and explain on our observation and be detail to that. have numbers to show or cases listed in the presentation
+- include how much computational overheads llms add, what is teh additional time added by llms
+    - computation cost or just extra run time
+    - our small scale problem won't be able to improve time
+        - once size of problem increase benefit of llms will show
+        - mention in the report
+    - say we assume llm inference time is neglegible compared to solving time
+- just be more specific in final report and explain more, no need more technical stuff
