@@ -28,7 +28,8 @@ RES = REPO / "results"
 OUT = RES / "tables"
 ARMS = ["noop", "ls_root_only", "ls_all_nodes", "window_v4"]
 ARM_NAMES = {"noop": "Default SCIP", "ls_root_only": "+ (l,S) at root", "ls_all_nodes": "+ (l,S) at every node",
-             "window_v4": "+ window cuts", "cfl_v2": "+ agent cuts (cfl_v2)"}
+             "window_v4": "+ window cuts", "cfl_v2": "+ agent cuts (cfl_v2)", "A_final": "Session A final policy",
+             "B_final": "Session B final policy", "heur_refit": "+ refit heuristic (example)"}
 
 
 def write(name, header, rows, note=""):
@@ -144,8 +145,9 @@ def load_bench(name):
         return None
     rows = list(csv.DictReader(open(f)))
     for r in rows:
-        for k in ("primal", "dual", "gap", "nodes", "lp_iters", "solve_time", "hook_cpu_total_s", "my_cuts"):
-            r[k] = float(r[k]) if r[k] not in ("", "None") else np.nan
+        for k in ("primal", "dual", "gap", "nodes", "lp_iters", "solve_time", "hook_cpu_total_s", "my_cuts",
+                  "primal_dual_integral", "heur_accepted"):
+            r[k] = float(r[k]) if r.get(k) not in ("", "None", None) else np.nan
         r["seed"] = int(r["seed"])
     return rows
 
@@ -158,8 +160,10 @@ def paired(rows, arm, key):
 def t_bench(name):
     rows = load_bench(name)
     if rows is None:
-        return skip("bench_ls", f"run experiments/run_benchmark.sh (needs results/{name}.csv)")
-    arms = [a for a in ARMS if any(r["policy"] == a for r in rows)]
+        return skip(name, f"needs results/{name}.csv (experiments/run_benchmark.sh or the Engaging sessions job)")
+    present = sorted({r["policy"] for r in rows})
+    arms = [a for a in ARMS if a in present] + [a for a in present if a not in ARMS]
+    has_pdi = not all(np.isnan(r["primal_dual_integral"]) for r in rows)
     n_inst = len({r["instance"] for r in rows})
     n_seed = len({r["seed"] for r in rows})
     # noise floor: default SCIP's spread across seeds, per instance
@@ -180,10 +184,19 @@ def t_bench(name):
             lo, hi = boot_ci(dd)
             row += [f"{fmt(np.median(dd), 1)} [{fmt(lo, 1)}, {fmt(hi, 1)}]", f"{sum(x > 0 for x in dd)}/{len(dd)}",
                     fmt(np.median(dg), 3), f"{sum(x < 0 for x in dg)}/{len(dg)}"]
+        if has_pdi:
+            if a == "noop":
+                row += ["-", "-"]
+            else:
+                dp = paired(rows, a, "primal")
+                di = paired(rows, a, "primal_dual_integral")
+                row += [fmt(np.median(dp), 1), fmt(np.median(di), 1)]
         row += [fmt(np.median([r["nodes"] for r in R]), 0), fmt(np.median([100 * r["hook_cpu_total_s"] / r["solve_time"] for r in R]), 1)]
         body.append(row)
-    write("bench_ls", ["Arm", "Runs", "Median final gap %", "Dual bound vs default: median [95% CI]",
-                       "Dual bound higher", "Gap vs default: median (pp)", "Gap smaller", "Median nodes", "Hook CPU % of budget"],
+    write(name, ["Arm", "Runs", "Median final gap %", "Dual bound vs default: median [95% CI]",
+                 "Dual bound higher", "Gap vs default: median (pp)", "Gap smaller"]
+          + (["Primal bound vs default: median (lower is better)", "Primal-dual integral vs default: median"] if has_pdi else [])
+          + ["Median nodes", "Hook CPU % of budget"],
           body, f"Lot sizing, {n_inst} instances x {n_seed} seeds, {rows[0]['time_limit']} s CPU each, paired by instance and seed. "
                 f"Noise floor: default SCIP's interquartile range of the final dual bound across seeds, median over instances = "
                 f"{fmt(float(np.median(noise)) if noise else np.nan, 1)}.")
@@ -195,7 +208,7 @@ def t_bench(name):
             body.append([inst, ARM_NAMES.get(a, a), fmt(np.median([r["dual"] for r in R]), 1),
                          fmt(np.median(dd), 1) if dd else "-", fmt(100 * np.median([r["gap"] for r in R]), 3),
                          fmt(np.median([r["nodes"] for r in R]), 0)])
-    write("bench_ls_inst", ["Instance", "Arm", "Median dual bound", "Median paired change", "Median gap %", "Median nodes"], body)
+    write(f"{name}_inst", ["Instance", "Arm", "Median dual bound", "Median paired change", "Median gap %", "Median nodes"], body)
     # overhead
     body = []
     base_nodes = {(r["instance"], r["seed"]): r["nodes"] for r in rows if r["policy"] == "noop"}
@@ -205,7 +218,7 @@ def t_bench(name):
         body.append([ARM_NAMES.get(a, a), fmt(np.median([r["hook_cpu_total_s"] for r in R]), 2),
                      fmt(np.median([100 * r["hook_cpu_total_s"] / r["solve_time"] for r in R]), 1),
                      fmt(100 * (np.median(thr) - 1), 1) if a != "noop" else "-", fmt(np.median([r["my_cuts"] for r in R]), 0)])
-    write("overhead", ["Arm", "Hook CPU s (median)", "Hook CPU % of budget", "Nodes vs default %", "Agent cuts added (median)"], body,
+    write("overhead" if name == "bench_ls" else f"overhead_{name}", ["Arm", "Hook CPU s (median)", "Hook CPU % of budget", "Nodes vs default %", "Agent cuts added (median)"], body,
           "Hook CPU is inside SCIP's CPU budget. LLM time per pause is separate and not in this table (docs/OVERHEAD.md).")
 
 
@@ -250,11 +263,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bench", default="bench_ls")
     ap.add_argument("--bench-cfl", default="bench_cfl")
+    ap.add_argument("--bench-sessions", default="bench_sessions")
     a = ap.parse_args()
     t_root_closure()
     t_implication()
     t_certification()
     t_bench(a.bench)
+    t_bench(a.bench_sessions)
     t_cfl(a.bench_cfl)
     t_absorption()
 

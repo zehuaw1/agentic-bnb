@@ -4,7 +4,7 @@ This repo studies **how an LLM agent behaves when placed inside a running
 branch-and-bound solve**, and when it helps.
 - SCIP pauses at fixed points.
 - The agent reads rich dumps of the solver state and edits a Python policy
-  (cuts, branching, probes; primal heuristics are planned).
+  (cuts, branching, primal heuristics, probes).
 - The same solve resumes with the new policy hot-reloaded.
 
 It is a 6.C571 (MIT, Optimization, Fall 2026) term project in the research
@@ -28,10 +28,13 @@ category. The final report is due December 7, 2026.
   - cut certification (`analysis/certify/certify_cuts.py`, `docs/VALIDITY.md`);
   - the column-generation fix for the absorption analysis;
   - the table and figure builders (`analysis/report/`).
-- **Still to run:** `experiments/run_overnight.sh` on an idle machine.
-- **Not planned for the final report:** budget-fraction pauses, the information
-  facade, the Agent SDK driver, knapsack, the two-agent conditions. A heuristic
-  hook and two new instrumented sessions are optional extras.
+- **Also done (Nov 22 evening):** a `heuristic` hook (candidate solutions submitted with `trySol`), pauses at
+  fractions of the CPU budget (`--pause-at 0.25,0.5,0.75`), and two agent sessions on `ls_15_30_s1`
+  (`experiments/sessions/`, records in `results/sessions/`, final policies in `policies/sessions/`).
+- **Still to run:** `experiments/run_overnight.sh` on an idle machine, or on Engaging with
+  `experiments/engaging/from_mac.sh launch`, then `launch sessions` for the session replays.
+- **Not planned for the final report:** the information facade, the Agent SDK
+  driver, knapsack, the two-agent conditions.
 
 ## Read in this order
 
@@ -60,7 +63,8 @@ category. The final report is due December 7, 2026.
   - `separate(model, stats) -> [(coefs, lhs, rhs)]`, where `coefs` is a list of
     `(transformed_var, coef)`;
   - `branch(model, stats, cands, sols) -> var | None`;
-  - `probe(model, stats) -> dict`.
+  - `probe(model, stats) -> dict`;
+  - `heuristic(model, stats) -> [solution dict, ...]` (submitted with `trySol`).
 
   `stats` is a dict that persists across reloads. Policies find the instance
   through the environment variable `AGENTBNB_INSTANCE`.

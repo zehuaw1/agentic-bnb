@@ -67,7 +67,11 @@ one Slurm job on a single node, so every arm uses the same CPU:
 bash experiments/engaging/from_mac.sh launch   # sync code, create the conda env and instances once, submit
 bash experiments/engaging/from_mac.sh status   # queue, progress, end of the log
 bash experiments/engaging/from_mac.sh fetch    # copy results/ back here, then make_tables / make_figures
+bash experiments/engaging/from_mac.sh launch sessions   # replays of the agent sessions' final policies
 ```
+
+Launch the sessions job only after the overnight job's benchmark stage has finished (`status` shows 240/240 and
+40/40): `launch` re-syncs the code, and the benchmark's later runs must use the same harness as its earlier ones.
 
 The CPU model is written to `results/machine.txt`; report it.
 
@@ -88,17 +92,23 @@ cp $O/implication.json $O/implication_cuts.csv ../../results/overlap/
 PYTHONPATH=src .venv/bin/python -m agentbnb.harness instances/ls_15_30_s1.mps \
   --policy policies/lot_sizing/ls_root_only.py --out runs/demo --pause-every 0 --seed 0 --time-limit 60
 
-# interactive: pause every 2000 nodes, edit the policy, then `touch runs/live/go_1`
+# interactive: pause at 25/50/75% of the CPU budget, edit the policy, then `touch runs/live/go_1` (and go_2, go_3)
 PYTHONPATH=src .venv/bin/python -m agentbnb.harness instances/ls_15_30_s1.mps \
-  --policy my_policy.py --out runs/live --pause-every 2000 --time-limit 60 --log-cuts
+  --policy my_policy.py --out runs/live --pause-at 0.25,0.5,0.75 --time-limit 60 --log-cuts
+
+# an agent session: start the solve, give a fresh agent the generated PROMPT.md, archive when it is done
+experiments/sessions/start_session.sh /tmp/sessions/A &      # then: agent follows /tmp/sessions/A/PROMPT.md
+experiments/sessions/archive_session.sh /tmp/sessions/A A    # -> results/sessions/A/, policies/sessions/A_final.py
 
 # a batch: policies x instances x seeds, 3 at a time, collected into results/EXP.csv
 .venv/bin/python -m agentbnb.runner EXP --policies policies/noop.py my_policy.py \
   --instances instances/ls_15_30_s{1..6}.mps --seeds 0-9 --jobs 3
 ```
 
-`final.json` records the overhead of every run: CPU time inside the policy's hooks (charged to SCIP's
-budget) and wall time spent at each pause (the LLM's time, outside it). If you are an AI agent working on
+A policy can define `separate` (cuts), `branch`, `heuristic` (candidate solutions, checked by SCIP before it
+keeps them) and `probe` (diagnostics); see the docstring of `src/agentbnb/harness.py`. `final.json` records the
+overhead of every run: CPU time inside the policy's hooks (charged to SCIP's budget) and wall time spent at each
+pause (the LLM's time, outside it), plus every new incumbent and the primal-dual integral. If you are an AI agent working on
 this repo, start with [`AGENTS.md`](AGENTS.md).
 
 ## Layout
@@ -109,13 +119,13 @@ this repo, start with [`AGENTS.md`](AGENTS.md).
 | `src/agentbnb/runner.py` | Batch replays (policies x instances x seeds) into `results/<exp>.csv` |
 | `src/agentbnb/baseline.py` | A plain default-SCIP solve |
 | `generators/` | Instance generators: lot sizing, facility location, a production-distribution LP |
-| `policies/` | Agent-written policies from the sessions, kept unedited as research artifacts, plus `noop.py` |
-| `experiments/` | Entry points: instances, optima, the benchmark, single replays |
+| `policies/` | Agent-written policies, kept unedited as research artifacts: pilots (`lot_sizing/`, `facility_location/`) and the Nov 22 sessions (`sessions/`); `noop.py` is plain SCIP; `examples/` are ours, not an agent's |
+| `experiments/` | Entry points: instances, optima, the benchmark, single replays, agent sessions (`sessions/`), Engaging jobs (`engaging/`) |
 | `analysis/overlap/` | Root closure and implication LPs (are the agent's cuts implied by SCIP's?) |
 | `analysis/absorb/` | Window cuts iterated to a fixed point; the absorption mechanism |
 | `analysis/certify/` | Validity certificates and checks against known solutions |
 | `analysis/report/` | Every table and figure in the report, built from `results/` |
-| `results/` | Small CSV/JSON results, tables and figures (committed) |
+| `results/` | Small CSV/JSON results, tables and figures, agent session records (`sessions/`) (committed) |
 | `pilots/` | Earlier pilots with HiGHS: LP warm starts (the registered topic) and facility-location cuts |
 | `docs/` | Findings, design, validity, overhead, TA feedback |
 | `writeups/` | Interim report; final report and slides |

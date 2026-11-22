@@ -27,7 +27,8 @@ OUT = RES / "figures"
 # Categorical slots in fixed order (validated palette, light mode); text in ink tokens, never series colors.
 C = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
-ARM_NAMES = {"ls_root_only": "+ (l,S) at root", "ls_all_nodes": "+ (l,S) at every node", "window_v4": "+ window cuts"}
+ARM_NAMES = {"ls_root_only": "+ (l,S) at root", "ls_all_nodes": "+ (l,S) at every node", "window_v4": "+ window cuts",
+             "A_final": "Session A final policy", "B_final": "Session B final policy"}
 
 plt.rcParams.update({"font.size": 9, "axes.edgecolor": INK2, "axes.labelcolor": INK, "xtick.color": INK2,
                      "ytick.color": INK2, "text.color": INK, "axes.spines.top": False, "axes.spines.right": False,
@@ -94,10 +95,10 @@ def fig_implication():
     save(fig, "implication_hist")
 
 
-def fig_bench():
-    f = RES / "bench_ls.csv"
+def fig_bench(name="bench_ls", out="bench_dual"):
+    f = RES / f"{name}.csv"
     if not f.exists():
-        return print("bench_dual: skipped (run experiments/run_benchmark.sh)")
+        return print(f"{out}: skipped (needs results/{name}.csv)")
     rows = list(csv.DictReader(open(f)))
     base = {(r["instance"], r["seed"]): float(r["dual"]) for r in rows if r["policy"] == "noop"}
     insts = sorted({r["instance"] for r in rows})
@@ -105,7 +106,8 @@ def fig_bench():
     for i in insts:
         d = [float(r["dual"]) for r in rows if r["policy"] == "noop" and r["instance"] == i]
         noise.append(np.subtract(*np.percentile(d, [75, 25])) if len(d) > 1 else np.nan)
-    arms = [a for a in ARM_NAMES if any(r["policy"] == a for r in rows)]
+    present = {r["policy"] for r in rows} - {"noop"}
+    arms = [a for a in ARM_NAMES if a in present] + sorted(present - set(ARM_NAMES))
     fig, ax = plt.subplots(figsize=(6.2, 3.0))
     width = 0.8 / max(1, len(arms))
     for k, a in enumerate(arms):
@@ -114,7 +116,7 @@ def fig_bench():
                  if r["policy"] == a and r["instance"] == inst and (r["instance"], r["seed"]) in base]
             x = j + (k - (len(arms) - 1) / 2) * width
             ax.scatter(np.full(len(d), x) + np.linspace(-width * 0.25, width * 0.25, len(d)), d, s=10, color=C[k + 1],
-                       alpha=0.75, linewidths=0, label=ARM_NAMES[a] if j == 0 else None, zorder=3)
+                       alpha=0.75, linewidths=0, label=ARM_NAMES.get(a, a) if j == 0 else None, zorder=3)
             if d:
                 ax.plot([x - width * 0.38, x + width * 0.38], [np.median(d)] * 2, color=INK, linewidth=1.5, zorder=4)
     for j, nz in enumerate(noise):
@@ -126,7 +128,7 @@ def fig_bench():
     ax.set_ylabel("Final dual bound minus default SCIP\n(same seed; higher is better)")
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.25), ncol=3, fontsize=8, handletextpad=0.2)
     ax.set_title("Replaying the agent's policies: final dual bound vs default SCIP, paired by seed", loc="left", fontsize=9.5)
-    save(fig, "bench_dual")
+    save(fig, out)
 
 
 def fig_absorption():
@@ -158,4 +160,5 @@ if __name__ == "__main__":
     fig_root_closure()
     fig_implication()
     fig_bench()
+    fig_bench("bench_sessions", "bench_sessions_dual")
     fig_absorption()

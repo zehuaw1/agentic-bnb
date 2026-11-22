@@ -25,7 +25,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 FIELDS = ["policy", "instance", "seed", "status", "primal", "dual", "gap", "nodes", "lp_iters", "solve_time",
           "my_cuts", "my_branches", "policy_errors", "hook_cpu_total_s", "process_cpu_s", "total_wall_s",
-          "time_limit", "clock"]
+          "time_limit", "clock", "primal_dual_integral", "heur_submitted", "heur_accepted"]
 
 
 def parse_seeds(text):

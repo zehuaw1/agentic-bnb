@@ -321,6 +321,60 @@ method in `docs/VALIDITY.md`):
   agent's rule now steps aside in that case.
 - The harness now records hook CPU time, wall time per pause, and (with `--log-cuts`) every cut.
 
+## 9b. Agent sessions with a heuristic hook (Nov 22)
+
+**Setup.** The harness gained a `heuristic` hook (candidate solutions go through SCIP's `trySol`) and pauses at
+25/50/75% of the CPU budget (`--pause-at`). Two fresh-context agents (Claude, general-purpose subagents) each ran
+one in-loop session on `ls_15_30_s1`, seed 0, 60 s CPU, starting from plain SCIP. Both got the same fixed
+prompt (`experiments/sessions/agent_prompt.md`): the model is not named, work on **both** the primal and the dual
+side, write a validity argument for every cut, run anything that affects the solve inside a hook, and read
+nothing else in the repo but `harness.py`. Asked afterwards, both said their context had no notes on this
+project's earlier results. They saw only a CLAUDE.md line pointing to AGENTS.md, without its contents, and
+one-line memory descriptions. Records: `results/sessions/{A,B}/` (prompt, notes with forecasts, every policy
+version, per-pause `head.json` and SCIP statistics, cut logs). The final policies are in
+`policies/sessions/`.
+
+**What the agents did.** Both followed the same arc:
+- **Pause 1.** Each recognized capacitated lot sizing from the matrix. Each added exact (l,S) separation and a
+  fix-and-optimize heuristic: keep SCIP's incumbent, free the setups of a period window or a group of items,
+  and solve that sub-MIP with HiGHS inside the hook under a CPU cap.
+- Both also found on their own that SCIP's root cuts already beat the (l,S) closure (122,268), our pilot
+  finding.
+- **Pauses 2 and 3.** Both shifted CPU toward the heuristic and to larger neighbourhoods as the small ones ran
+  dry.
+
+| Session | Final gap | Primal | Dual | Primal-dual integral | Nodes | Agent solutions accepted | Cuts accepted (logged) | Hook CPU (of 60 s) |
+|---|---|---|---|---|---|---|---|---|
+| A | 1.163% | 124,068 | 122,642 | 257.2 | 1,030 | 8 of 8 | 870 (921) | 28.0 s (heuristic 27.8) |
+| B | 1.081% | 124,005 | 122,678 | 250.2 | 895 | 9 of 9 | 2,454 (2,638) | 30.2 s (heuristic 30.1) |
+
+- At pause 1 both gaps were 2.44%: the same solve up to then. Almost all of the improvement is primal; the dual
+  bound moved by at most 80.
+- **Validity:** all 3,559 logged cuts (921 + 2,638) proved valid by the single-item certificate, 10 of 10
+  sampled in the full model, and none removes a known solution (`results/certification_ls_15_30_s1_sessions.json`).
+- **LLM overhead:** the solve waited 407 s (A: 240 / 101 / 67 per pause) and 315 s (B: 210 / 67 / 39) for the
+  agent, against a 60 s CPU budget. Each agent used about 120k tokens (117,487 and 121,274) and 24-26 tool
+  calls. The first pause is the longest: the agent has to understand the model.
+
+**Frozen final policies, one seed, this machine** (2 solves at a time; a smoke test, not evidence):
+
+| Arm, ls_15_30_s1 seed 0 | Gap | Primal | Dual | Primal-dual integral | Nodes |
+|---|---|---|---|---|---|
+| Default SCIP | 1.334% | 124,370 | 122,732 | 262.3 | 3,645 |
+| A final policy | 1.275% | 124,269 | 122,704 | 360.7 | 874 |
+| B final policy | 1.251% | 124,198 | 122,664 | 362.5 | 727 |
+
+- The frozen policies end with a better solution but a *worse* primal-dual integral and about 4x fewer nodes.
+  The final versions run the large, expensive neighbourhoods from the start, which the sessions only switched to
+  at 45 s. **A session is an adaptive schedule; its final policy is not.** Replaying the final policy measures
+  something different from the session.
+- The real evidence is the replay over 10 seeds x 6 instances (`experiments/engaging/from_mac.sh launch
+  sessions` -> `results/bench_sessions.csv`).
+
+**The example heuristic** (`policies/examples/heur_refit.py`, ours): re-optimizing production and inventory for
+the incumbent's setup pattern never improved SCIP's incumbents (3 tries, each one already optimal for its
+setups). The useful primal moves change the setups, which is what the agents' fix-and-optimize did.
+
 ## 10. Cross-cutting lessons
 
 1. **The agent reliably diagnoses structure** from an unlabeled matrix and
@@ -328,9 +382,9 @@ method in `docs/VALIDITY.md`):
    the solver: HiGHS presolve and IPM, SCIP's generic cuts.
 2. **The interesting results are explanations:** non-implied but bound-useless
    cuts (§6), and duality-driven absorption (§7). They are not speedups.
-3. **The primal side is untested.** Primal luck moved the gap as much as any
-   dual change, and no agent worked on it yet. This is the most plausible place
-   for a positive result.
+3. **The primal side is where the agent moved the needle** (section 9b): given a heuristic hook, both
+   session agents wrote fix-and-optimize and improved the incumbent repeatedly, while the bound barely
+   moved. Whether that holds over seeds and instances is the session replay.
 4. **Measurement:**
    - Use the CPU clock or deterministic counts.
    - Run compared arms with the same parallelism.

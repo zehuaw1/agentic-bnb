@@ -1,11 +1,14 @@
 #!/bin/bash
 # Run the final-report experiments on MIT Engaging from your Mac:
-#   bash experiments/engaging/from_mac.sh launch   # sync the code, set up once, submit the job
+#   bash experiments/engaging/from_mac.sh launch   # sync the code, set up once, submit the overnight job
+#   bash experiments/engaging/from_mac.sh launch sessions   # submit the session-replay job (after the
+#                                                  # overnight job's benchmark stage has finished)
 #   bash experiments/engaging/from_mac.sh status   # queue, progress, end of the log
 #   bash experiments/engaging/from_mac.sh fetch    # copy results/ (and the logs) back into this repo
 # One SSH connection is opened and reused for 15 minutes: password + Duo once.
 set -euo pipefail
 ACTION="${1:-}"
+STAGE="${2:-overnight}"
 HOST="${ENGAGING_HOST:-avrilcui@orcd-login.mit.edu}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 mkdir -p "$HOME/.ssh"
@@ -25,7 +28,7 @@ case "$ACTION" in
       --exclude='results/' --exclude='logs/' --exclude='Claude outputs/' \
       -e "ssh ${OPTS[*]}" "$REPO/" "$HOST:~/agentic-bnb/"
     rsync -au -e "ssh ${OPTS[*]}" "$REPO/results/" "$HOST:~/agentic-bnb/results/"
-    ssh "${OPTS[@]}" -t "$HOST" "bash -l ~/agentic-bnb/experiments/engaging/remote.sh launch"
+    ssh "${OPTS[@]}" -t "$HOST" "bash -l ~/agentic-bnb/experiments/engaging/remote.sh launch $STAGE"
     ;;
   status)
     connect
@@ -40,7 +43,7 @@ case "$ACTION" in
     echo ">>> Done. New or changed files:"; (cd "$REPO" && git status --short results/)
     ;;
   *)
-    echo "usage: bash experiments/engaging/from_mac.sh launch|status|fetch" >&2
+    echo "usage: bash experiments/engaging/from_mac.sh launch [overnight|sessions] | status | fetch" >&2
     exit 2
     ;;
 esac

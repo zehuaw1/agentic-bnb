@@ -139,6 +139,8 @@ def main():
     ap.add_argument("--full-tl", type=float, default=30.0)
     ap.add_argument("--window-tl", type=float, default=120.0)
     ap.add_argument("--max-lS", type=int, default=0, help="certify only a random sample of this many (l,S) cuts (0 = all)")
+    ap.add_argument("--only-logs", action="store_true", help="certify only the cuts in --cut-logs")
+    ap.add_argument("--tag", default="", help="suffix for the output file: results/certification_<instance><tag>.json")
     a = ap.parse_args()
     mps = str(Path(a.instance).resolve())
     stem = Path(mps).stem
@@ -152,14 +154,16 @@ def main():
     # ---- collect cuts: (family, coefs, rhs, label)
     cuts = []
     lp_loop = REPO / "runs" / "overlap" / stem / "lp_loop.json"
-    if lp_loop.exists():
+    if a.only_logs:
+        pass
+    elif lp_loop.exists():
         J = json.loads(lp_loop.read_text())
         cuts += [("lS", c[0], c[1], c[2]) for c in J["cuts"]]
         cuts += [("window_fresh", c[0], c[1], c[2]) for c in J["freshwin"]]
     else:
         print(f"note: {lp_loop} missing; run analysis/overlap/lp_loop.py (or root_closure.py) first")
     win_logs = []
-    if stem == "ls_15_30_s1":
+    if stem == "ls_15_30_s1" and not a.only_logs:
         for f in sorted(glob.glob(str(REPO / "results" / "overlap" / "window_cut_logs" / "*.json"))):
             for e in json.load(open(f))["log"]:
                 win_logs.append((Path(f).stem, e))
@@ -176,8 +180,11 @@ def main():
     for f in a.cut_logs:
         for ln in open(f):
             r = json.loads(ln)
-            if r["lhs"] is not None:
-                cuts.append(("harness_log", r["coefs"], r["lhs"], [Path(f).parent.name, r["node"]]))
+            fam = f"harness_log_{Path(f).parent.name}"
+            if r["lhs"] is not None:  # a.x >= lhs
+                cuts.append((fam, r["coefs"], r["lhs"], [Path(f).parent.name, r["node"]]))
+            if r["rhs"] is not None:  # a.x <= rhs  is  (-a).x >= -rhs
+                cuts.append((fam, {k: -v for k, v in r["coefs"].items()}, -r["rhs"], [Path(f).parent.name, r["node"]]))
     fams = sorted({c[0] for c in cuts})
     print({f: sum(c[0] == f for c in cuts) for f in fams}, flush=True)
     report = dict(instance=stem, tol=TOL, noise=NOISE, feastol=FEASTOL)
@@ -255,7 +262,7 @@ def main():
     report["known_solutions"] = dict(solutions=[s[0] for s in sols], families=emp)
     print("known solutions:", emp, flush=True)
 
-    out = REPO / "results" / f"certification_{stem}.json"
+    out = REPO / "results" / f"certification_{stem}{a.tag}.json"
     out.write_text(json.dumps(report, indent=1, default=float))
     print("wrote", out.relative_to(REPO))
 

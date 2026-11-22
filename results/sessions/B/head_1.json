@@ -1,0 +1,24 @@
+{
+ "pause": 1,
+ "nodes": 81,
+ "open": 80,
+ "lp_iters": 22712,
+ "heur_calls": 0,
+ "heur_submitted": 0,
+ "heur_accepted": 0,
+ "agent_solutions": [],
+ "dual": 122598.49436852716,
+ "primal": 125587.27067912478,
+ "gap": 0.024378572722218373,
+ "solving_time": 15.0,
+ "my_cuts": 0,
+ "my_cut_rounds": 39,
+ "my_branches": 0,
+ "policy_errors": [],
+ "probe": {},
+ "hook_cpu_s": {
+  "separate": 0.0,
+  "branch": 0.001
+ },
+ "pause_wall_s": []
+}

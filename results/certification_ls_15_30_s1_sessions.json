@@ -1,0 +1,89 @@
+{
+ "instance": "ls_15_30_s1",
+ "tol": 1e-06,
+ "noise": 1e-05,
+ "feastol": 1e-09,
+ "single_item": {
+  "harness_log_A": {
+   "n": 921,
+   "proved": 921,
+   "within_noise": 0,
+   "refuted": 0,
+   "undecided": 0,
+   "max_ub": 2.5579538487363607e-12,
+   "worst": [
+    "A",
+    "213"
+   ],
+   "refuted_cuts": []
+  },
+  "harness_log_B": {
+   "n": 2638,
+   "proved": 2638,
+   "within_noise": 0,
+   "refuted": 0,
+   "undecided": 0,
+   "max_ub": 1.0800249583553523e-11,
+   "worst": [
+    "B",
+    "954"
+   ],
+   "refuted_cuts": []
+  }
+ },
+ "full_model_sample": {
+  "time_limit": 30.0,
+  "families": {
+   "harness_log_A": {
+    "n": 5,
+    "proved": 5,
+    "refuted": 0,
+    "undecided": 0,
+    "max_ub": 0.0
+   },
+   "harness_log_B": {
+    "n": 5,
+    "proved": 5,
+    "refuted": 0,
+    "undecided": 0,
+    "max_ub": 0.0
+   }
+  }
+ },
+ "known_solutions": {
+  "solutions": [
+   "scip_30s_sol0",
+   "scip_30s_sol1",
+   "scip_30s_sol2",
+   "scip_30s_sol3",
+   "scip_30s_sol4",
+   "scip_30s_sol5",
+   "scip_30s_sol6",
+   "scip_30s_sol7",
+   "scip_30s_sol8",
+   "scip_30s_sol9",
+   "scip_30s_sol10",
+   "scip_30s_sol11",
+   "scip_30s_sol12",
+   "scip_30s_sol13",
+   "scip_30s_sol14",
+   "scip_30s_sol15",
+   "scip_30s_sol16",
+   "scip_30s_sol17"
+  ],
+  "families": {
+   "harness_log_A": {
+    "n_cuts": 921,
+    "n_solutions": 18,
+    "min_slack": -2.807531984672096e-12,
+    "cuts_cutting_off_a_solution": 0
+   },
+   "harness_log_B": {
+    "n_cuts": 2638,
+    "n_solutions": 18,
+    "min_slack": -5.234923605712538e-12,
+    "cuts_cutting_off_a_solution": 0
+   }
+  }
+ }
+}
