@@ -25,7 +25,16 @@ P = lsp_struct.parse(MPS)
 N, T = P["N"], P["T"]; D = np.array(P["d"])
 CUM = np.concatenate([np.zeros((N, 1)), D.cumsum(1)], 1)
 X, Y, S = P["x"], P["y"], P["s"]
-ZSTAR = 123903.0
+
+def zstar():
+    """Proven bounds on the optimum of this instance from results/optima.json (experiments/solve_optima.py):
+    (best primal, best dual). None if the instance has not been solved there. The pilots used the best
+    solution then known, 123,903 on ls_15_30_s1, as a stand-in for z*."""
+    f = os.path.join(REPO, "results", "optima.json")
+    if not os.path.exists(f):
+        return None
+    r = json.load(open(f)).get(os.path.splitext(os.path.basename(MPS))[0])
+    return (r["primal"], r["dual"]) if r else None
 
 def sep_lS(val, tol=1e-6):
     """Exact separation (as policy_v2) but returning, for every (i,l), the most violated k; no cap.
@@ -53,8 +62,12 @@ def sep_lS(val, tol=1e-6):
     return out
 
 def window_cuts():
-    """All window cuts logged by the agent runs (A3 = window_v3, A4 = window_v4), same formula as window_v3/v4."""
+    """All window cuts logged by the agent runs (A3 = window_v3, A4 = window_v4), same formula as window_v3/v4.
+    The default logs were made on ls_15_30_s1 and their right-hand sides are only valid for that instance,
+    so on any other instance this returns no cuts unless --window-logs is given."""
     cuts = []
+    if WINDOW_LOGS == _ap.get_default("window_logs") and os.path.splitext(os.path.basename(MPS))[0] != "ls_15_30_s1":
+        return cuts
     for f in sorted(glob.glob(WINDOW_LOGS)):
         for e in json.load(open(f))["log"]:
             k, l, pi, rho, z = e["k"], e["l"], e["pi"], e["rho"], e["z"]

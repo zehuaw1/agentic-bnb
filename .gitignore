@@ -12,3 +12,9 @@ dump_*/
 go_*
 v3_cuts.json
 .DS_Store
+Claude outputs/
+writeups/*.aux
+writeups/*.log
+writeups/*.out
+writeups/*.pdf
+results/optima.lock

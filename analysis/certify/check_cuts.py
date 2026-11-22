@@ -6,8 +6,8 @@
 Passing shows the cuts keep these solutions, not that they are valid for all integer-feasible points.
 
 Usage:
-  python analysis/check_cuts.py --instance MPS ls     INC.tsv [INC.tsv ...]
-  python analysis/check_cuts.py --instance MPS window CUTLOG.json[,CUTLOG.json...] INC.tsv [INC.tsv ...]
+  python analysis/certify/check_cuts.py --instance MPS ls     INC.tsv [INC.tsv ...]
+  python analysis/certify/check_cuts.py --instance MPS window CUTLOG.json[,CUTLOG.json...] INC.tsv [INC.tsv ...]
 """
 import argparse
 import json
@@ -16,7 +16,7 @@ import sys
 
 import numpy as np
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def read_sol(path):

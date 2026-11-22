@@ -18,6 +18,14 @@ Written once (only when pausing): OUT/model.lp, OUT/rootlp.tsv (var, value, redc
 At the end writes OUT/final.json and prints "FINAL {...}".
 limits/time bounds SCIP's solving time; time spent paused is not counted with --clock cpu.
 
+Overhead accounting (final.json):
+  hook_cpu_s      CPU seconds spent inside the policy's hooks, per hook. Hooks run in SCIP's process,
+                  so this time is already inside SCIP's CPU-clock budget.
+  pause_wall_s    wall-clock seconds the solve waited at each pause (the agent reading and editing).
+                  This is the LLM's time; it is outside SCIP's budget.
+With --log-cuts, every cut the policy returns is appended to OUT/cuts.jsonl (node, depth, LP violation,
+whether SCIP accepted it, lhs, rhs, and coefficients by original variable name) for offline certification.
+
 Usage:
   python -m agentbnb.harness INSTANCE --policy PATH.py --out DIR [--pause-every N] [--seed S]
                              [--time-limit T] [--clock cpu|wall]
@@ -43,19 +51,27 @@ def load_policy(path):
 class Run:
     """Shared state for one solve: output dir, pause interval, counters, current policy module."""
 
-    def __init__(self, out, pause_every, policy_path):
+    def __init__(self, out, pause_every, policy_path, log_cuts=False):
         self.out, self.pause_every, self.policy_path = out, pause_every, policy_path
         self.stats = dict(my_cuts=0, my_cut_rounds=0, my_branches=0, node_rows=[], root_done=False,
                           policy_errors=[])
+        self.hook_cpu = {}       # hook name -> CPU seconds spent inside the policy
+        self.pause_wall = []     # wall seconds waited at each pause
+        self.cut_log = open(out / "cuts.jsonl", "w") if log_cuts else None
         self.policy = load_policy(policy_path)
 
     def guarded(self, fn, default, *a):
+        t0 = time.process_time()
         try:
             return fn(*a)
         except Exception as e:  # agent code bugs must not kill the solve
             if len(self.stats["policy_errors"]) < 50:
                 self.stats["policy_errors"].append(repr(e))
             return default
+        finally:
+            if getattr(fn, "__module__", None) == "agent_policy":  # count policy hooks, not SCIP getters
+                name = fn.__name__
+                self.hook_cpu[name] = self.hook_cpu.get(name, 0.0) + time.process_time() - t0
 
     def reload(self):
         try:
@@ -93,13 +109,31 @@ class AgentSepa(Sepa):
             for v, a in coefs:
                 m.addVarToRow(row, v, a)
             m.flushRowExtensions(row)
-            if m.isCutEfficacious(row):
+            ok = m.isCutEfficacious(row)
+            if ok:
                 m.addCut(row)
                 added += 1
+            if run.cut_log is not None:
+                log_cut(run, m, coefs, lhs, rhs, ok)
             m.releaseRow(row)
         stats["my_cut_rounds"] += 1
         stats["my_cuts"] += added
         return {"result": SCIP_RESULT.SEPARATED if added else SCIP_RESULT.DIDNOTFIND}
+
+
+def log_cut(run, m, coefs, lhs, rhs, accepted):
+    """One JSON line per cut. Coefficients are keyed by original variable name (SCIP prefixes 't_')."""
+    co = {}
+    act = 0.0
+    for v, a in coefs:
+        name = v.name[2:] if v.name.startswith("t_") else v.name
+        co[name] = co.get(name, 0.0) + float(a)
+        act += float(a) * m.getSolVal(None, v)
+    inf = m.infinity()
+    viol = max((lhs - act) if lhs > -inf else 0.0, (act - rhs) if rhs < inf else 0.0)
+    rec = dict(node=m.getCurrentNode().getNumber(), depth=m.getDepth(), accepted=bool(accepted), lp_violation=viol,
+               lhs=None if lhs <= -inf else lhs, rhs=None if rhs >= inf else rhs, coefs=co)
+    run.cut_log.write(json.dumps(rec) + "\n")
 
 
 class AgentBranch(Branchrule):
@@ -115,6 +149,15 @@ class AgentBranch(Branchrule):
         self.model.branchVar(v)
         run.stats["my_branches"] += 1
         return {"result": SCIP_RESULT.BRANCHED}
+
+    # SCIP calls these when the node has no usable LP solution (e.g. an LP error after cuts) or on external
+    # candidates. The policy only branches on LP solutions, so it steps aside and SCIP's own rules decide.
+    # Without them SCIP aborts the whole solve with "branchexecps() is a fundamental callback".
+    def branchexecps(self, allowaddcons):
+        return {"result": SCIP_RESULT.DIDNOTRUN}
+
+    def branchexecext(self, allowaddcons):
+        return {"result": SCIP_RESULT.DIDNOTRUN}
 
 
 class Pauser(Eventhdlr):
@@ -162,7 +205,8 @@ def dump(run, m, k):
     head = dict(pause=k, nodes=m.getNNodes(), open=m.getNNodesLeft(), lp_iters=m.getNLPIterations(),
                 dual=m.getDualbound(), primal=m.getPrimalbound(), gap=m.getGap(), solving_time=round(m.getSolvingTime(), 2),
                 my_cuts=stats["my_cuts"], my_cut_rounds=stats["my_cut_rounds"], my_branches=stats["my_branches"],
-                policy_errors=stats["policy_errors"][-10:], probe=probe)
+                policy_errors=stats["policy_errors"][-10:], probe=probe,
+                hook_cpu_s={h: round(t, 3) for h, t in run.hook_cpu.items()}, pause_wall_s=run.pause_wall)
     (d / "head.json").write_text(json.dumps(head, indent=1, default=str))
 
 
@@ -175,13 +219,15 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=0, help="randomization/randomseedshift (default 0)")
     ap.add_argument("--time-limit", type=float, default=60.0, help="limits/time in seconds (default 60)")
     ap.add_argument("--clock", choices=["cpu", "wall"], default="cpu", help="timing/clocktype (default cpu)")
+    ap.add_argument("--log-cuts", action="store_true", help="append every policy cut to OUT/cuts.jsonl")
     a = ap.parse_args(argv)
 
     instance = Path(a.instance).resolve()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     os.environ["AGENTBNB_INSTANCE"] = str(instance)
-    run = Run(out, a.pause_every, str(Path(a.policy).resolve()))
+    run = Run(out, a.pause_every, str(Path(a.policy).resolve()), log_cuts=a.log_cuts)
+    wall0, cpu0 = time.time(), time.process_time()
 
     m = Model()
     m.hideOutput()
@@ -203,15 +249,25 @@ def main(argv=None):
         dump(run, m, k)
         print("PAUSED", k, flush=True)
         go = out / f"go_{k}"
+        t_pause = time.time()
         while not go.exists():
             time.sleep(0.3)
+        run.pause_wall.append(round(time.time() - t_pause, 1))
         run.reload()
 
     stats = run.stats
     final = dict(status=m.getStatus(), primal=m.getPrimalbound(), dual=m.getDualbound(), gap=m.getGap(),
                  nodes=m.getNTotalNodes(), lp_iters=m.getNLPIterations(), solve_time=round(m.getSolvingTime(), 2),
                  pauses=k, my_cuts=stats["my_cuts"], my_branches=stats["my_branches"],
-                 policy_errors=len(stats["policy_errors"]))
+                 policy_errors=len(stats["policy_errors"]),
+                 hook_cpu_s={h: round(t, 3) for h, t in run.hook_cpu.items()},
+                 hook_cpu_total_s=round(sum(run.hook_cpu.values()), 3),
+                 pause_wall_s=run.pause_wall, pause_wall_total_s=round(sum(run.pause_wall), 1),
+                 process_cpu_s=round(time.process_time() - cpu0, 2), total_wall_s=round(time.time() - wall0, 1),
+                 seed=a.seed, time_limit=a.time_limit, clock=a.clock,
+                 instance=instance.stem, policy=Path(a.policy).stem)
+    if run.cut_log is not None:
+        run.cut_log.close()
     (out / "final.json").write_text(json.dumps(final, indent=1))
     print("FINAL", final, flush=True)
     return final

@@ -1,1 +1,1 @@
-{"mode": "default", "dual": 122593.53957554532, "primal": 125587.27067912478, "time": 2.4, "lp_rows": 1554, "agent_rounds": 0, "agent_cuts": 0, "remaining_lS_violated": 51, "max_remaining_viol": 1.6365331409920145}
+{"mode": "default", "dual": 122593.53957554532, "primal": 125587.27067912478, "time": 5.5, "lp_rows": 1554, "agent_rounds": 0, "agent_cuts": 0, "remaining_lS_violated": 51, "max_remaining_viol": 1.6365331409920145}

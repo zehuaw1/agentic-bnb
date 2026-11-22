@@ -10,21 +10,28 @@ branch-and-bound solve**, and when it helps.
 It is a 6.C571 (MIT, Optimization, Fall 2026) term project in the research
 category. The final report is due December 7, 2026.
 
-## Status (November 4, 2026)
+## Status (November 22, 2026)
 
-- **Pilots are done.** See `docs/FINDINGS.md`. Headline: the agent reliably
-  finds the structure and writes valid cuts, but on default SCIP its cuts add
-  nothing to the bound. We can explain why (implication analysis, LP-duality
-  absorption).
-- **The experimental design is revised after an independent review.** See
-  `docs/DESIGN.md`.
-- **The main experiments have not started.** Week-1 infrastructure is still
-  missing:
-  - budget-fraction pauses;
-  - a `heuristic` hook;
-  - an information facade that limits what hooks can see per condition;
-  - hook time limits and cut logging;
-  - an Agent SDK driver that runs agents with fixed prompts and budgets.
+- **Scope for the final report (due Dec 7) is fixed.** The plan in `docs/DESIGN.md`
+  was cut back after the interim, following the TA's feedback
+  (`docs/TA_FEEDBACK.md`): explain the pilot observations in depth, with numbers,
+  rather than run the full set of agent conditions. The to-do list lives in a
+  shared spreadsheet; ask Avril for the link.
+- **Done:**
+  - harness overhead timing (`hook_cpu_s`, `pause_wall_s` in `final.json`), a
+    per-cut log (`--log-cuts`), and a fix for a crash when SCIP branches without
+    an LP solution;
+  - the batch runner (`python -m agentbnb.runner`) and the overnight script
+    (`experiments/run_overnight.sh`: benchmark, then optima, then tables);
+  - root closure on six instances (`results/root_closure.csv`);
+  - the implication test with near-optimal faces and worked examples;
+  - cut certification (`analysis/certify/certify_cuts.py`, `docs/VALIDITY.md`);
+  - the column-generation fix for the absorption analysis;
+  - the table and figure builders (`analysis/report/`).
+- **Still to run:** `experiments/run_overnight.sh` on an idle machine.
+- **Not planned for the final report:** budget-fraction pauses, the information
+  facade, the Agent SDK driver, knapsack, the two-agent conditions. A heuristic
+  hook and two new instrumented sessions are optional extras.
 
 ## Read in this order
 
@@ -58,7 +65,7 @@ category. The final report is due December 7, 2026.
   `stats` is a dict that persists across reloads. Policies find the instance
   through the environment variable `AGENTBNB_INSTANCE`.
 - **Replay.** Run a frozen policy with no pauses over many seeds and fresh
-  instances. This is the main quantitative evidence; single sessions are
+  instances (`python -m agentbnb.runner`). This is the main quantitative evidence; single sessions are
   anecdotes.
 
 ## Rules that must hold in any experiment
@@ -95,7 +102,7 @@ and paste the results in.
 ## Running things
 
 ```bash
-# make instances (see scripts/make_instances.sh for every instance used so far)
+# make instances (see experiments/make_instances.sh for every instance used so far)
 python generators/lot_sizing.py 15 30 1 0.92 instances/ls_15_30_s1.mps
 
 # plain solve with a policy, no pauses, 60 s CPU budget
@@ -103,7 +110,7 @@ PYTHONPATH=src python -m agentbnb.harness instances/ls_15_30_s1.mps \
   --policy policies/noop.py --out runs/test --pause-every 0 --seed 0 --time-limit 60
 
 # replay a frozen policy
-scripts/replay.sh policies/lot_sizing/ls_root_only.py instances/ls_15_30_s1.mps 0 60
+experiments/replay.sh policies/lot_sizing/ls_root_only.py instances/ls_15_30_s1.mps 0 60
 ```
 
 Use `uv` for Python (`uv sync`, `uv run`). Keep each solver process under
@@ -158,20 +165,11 @@ These were all hit in pilots.
 |---|---|
 | New run outputs | `runs/` (git-ignored) |
 | Summaries worth keeping | `results/`, as small CSV/JSON |
+| Report tables and figures | built by `analysis/report/make_tables.py` and `make_figures.py` into `results/tables/` and `results/figures/`; never edit them by hand |
 | A new finding | A new section in `docs/FINDINGS.md`: setup, numbers, script, conclusion |
 | Changes to the plan | `docs/DESIGN.md`, with the reason |
 
-## Next steps (from docs/DESIGN.md §7)
+## Next steps
 
-1. Harness:
-   - pauses at 25/50/75% of the CPU budget;
-   - a `heuristic` hook using `trySol`;
-   - an information facade per condition;
-   - hook time limits;
-   - per-cut logging with node bounds.
-2. Agent driver with the Claude Agent SDK: fixed prompts, `max_turns`, token
-   budget, transcript logging.
-3. A multi-dimensional knapsack generator (negative control). Solve each
-   instance to optimality offline.
-4. A pre-registered codebook and predictions.
-5. E4: the absorption theory section, which needs no agents and can start now.
+See the to-do spreadsheet. In short: run `experiments/run_overnight.sh`, then
+write the final report from `results/tables/` and `results/figures/`.

@@ -189,8 +189,18 @@ LP, which has 1,588 rows.
   SCIP's own separation.
 - None of the 11,070 + 85 cuts cuts off any of the 24 feasible solutions SCIP
   found.
-- **Unresolved:** the dumped root LP gives 122,618.8, but SCIP reports a dual
-  bound of 122,640.6.
+- **Resolved (Nov 22): three root numbers.** They measure different things:
+  - 122,593.5 is SCIP's root dual bound with default settings.
+  - 122,640.6 is SCIP's root dual bound with presolve aggregation off. The
+    implication test needs this setting so the original variables stay LP columns.
+  - 122,618.8 is the optimum of that run's *final* root LP, re-solved in HiGHS.
+    SCIP's root bound is the best bound over all separation rounds, and SCIP
+    drops some cuts from the LP before the root ends, so the final LP is 21.8
+    weaker. The implication test uses this final LP, which makes it slightly
+    conservative: a few cuts may count as "not implied" that the stronger
+    mid-root LP implied.
+  The report uses 122,593.5 (default settings) for every root-bound comparison
+  and the final LP only inside the implication test.
 
 ## 7. Absorption: why the window cuts fail (`analysis/absorb/`)
 
@@ -220,7 +230,20 @@ twice. SCIP sums the duplicates, but HiGHS rejects such rows.
 **Conclusion:** the absorption is mostly structural, not a near-miss
 decomposition. It is a clean LP-duality case study for the report.
 
-## 8. Frozen-policy replay on fresh instances (`scripts/replay.sh`)
+**Correction (Nov 22).** The column-generation row of the table above is not
+"best multipliers". That run boxed the multipliers at |u| <= 50 and the box was
+binding (sum of pi = 15 x 50 in most windows), and CG stopped at 25 iterations
+before converging (master violation still up to 23,482 above the priced
+violation when starting from the (l,S) closure). So "no violated window cut from
+the (l,S) closure" is not established by CG either. `iterate_cg.py` now boxes at
+10,000, runs up to 80-200 iterations, and records per window whether CG
+converged and whether the box was active. The rerun is step 3 of
+`experiments/run_overnight.sh`. A 4-iteration check run already shows the effect
+the report is about: early CG multipliers run into even the 10,000 box, and the
+resulting cuts are violated by up to 3.7 million at the LP point yet raise the
+bound by only 3,263. A cut's violation and its bound gain are different things.
+
+## 8. Frozen-policy replay on fresh instances (`experiments/replay.sh`)
 
 Lot sizing, 15 × 30, utilization 0.92, generator seeds 2/3/4 (the agent never
 saw these). 60 s on the **CPU clock**, solver seeds 0/1, 3 runs in parallel.
@@ -237,7 +260,68 @@ Dual bounds:
   instances, they just don't help.
 - Instances from the same generator differ a lot in difficulty.
 
-## 9. Cross-cutting lessons
+## 9. Final-week analyses (Nov 22): root closure, implication, certification
+
+Deterministic, root node only, seed 0, 1 thread. Scripts and outputs are listed with each result. z* in the
+gap-closed numbers is the best available reference optimum (`analysis/report/zstar.py`); until
+`experiments/run_overnight.sh` has run it is the best primal SCIP found at the root, which overstates the gap
+left. The ratios between methods do not depend on z*.
+
+**Root closure on six instances** (`analysis/overlap/root_closure.py` -> `results/root_closure.csv`):
+
+- With SCIP's own cuts off, the agent's (l,S) cuts recover **99.6-99.8%** of the root gap closure that SCIP's
+  generic cuts achieve, on every instance (s1-s6).
+- Forcing every violated agent cut in on top of SCIP's cuts **lowers** SCIP's root bound on all six
+  instances. On s1: 122,414 vs 122,594.
+- After SCIP's root, exact separation still finds violated (l,S) inequalities for 1-87 (item, horizon) pairs
+  per instance, by at most 9.8 (s2) and usually under 2.
+
+**Implication test on s1** (`analysis/overlap/implication.py` -> `results/overlap/implication.json`,
+`implication_cuts.csv`). It uses 11,459 (l,S) cuts: the 11,070 of the pure-LP closure plus those added when
+re-converging after window cuts. The closure itself is deterministic; the extra ones depend on the window
+subproblems' time limits.
+
+| | (l,S) | Window, agent runs | Window, fresh |
+|---|---|---|---|
+| Cuts | 11,459 | 78 | 7 |
+| Not implied by SCIP's final root LP | 10,803 (94.3%) | 72 | 7 |
+| Median / largest max violation | 183 / 437 | 487 / 2,595 | 1,892 / 7,306 |
+| Violated at SCIP's LP optimum | 99 (max 0.18) | 0 | 0 |
+| Violated somewhere on the optimal face | 3,786 (max 0.32) | 0 | 0 |
+| ... within cost +10 of the optimum | 5,489 (max 106) | 0 | 0 |
+| ... within cost +100 | 7,538 (max 196) | 0 | 0 |
+
+- Adding every cut to SCIP's final root LP moves its optimum from 122,618.79 to 122,618.86 (+0.06).
+- **Reading:** SCIP's root LP is degenerate, so many points share its optimal cost. The agent's cuts remove
+  large regions of the relaxation. Near the optimum, though, they remove only points that cost slightly more,
+  or that violate them by tiny amounts, and the LP can always reach an equally cheap point that satisfies all
+  of them. Hence "valid, not implied, useless for the bound". Window cuts are not violated anywhere within
+  +100 of the optimum.
+- Worked examples for the slides are in `implication.json` -> `examples`. For instance, cut (l,S) for item
+  10, periods 5-15 reaches 392 outside SCIP's relaxation but is satisfied with slack 150 at its optimum.
+
+**Validity certification on s1** (`analysis/certify/certify_cuts.py` -> `results/certification_ls_15_30_s1.json`;
+method in `docs/VALIDITY.md`):
+
+- **(l,S) cuts, single-item MIP: 11,459 of 11,459 proved valid.** The largest bound on any violation is 8e-11.
+  With SCIP's default tolerances, 9 cuts first came out "violated" by up to 4e-4. Each such point had a binary
+  setup variable at 4-8e-7, inside SCIP's integrality tolerance, which with a big-M of ~900 lets production
+  through without a setup. With feasibility tolerance 1e-9 every one is proved. The certificate MIPs now use
+  that tolerance.
+- **Window cuts, subproblem re-solved to optimality: 78 of 78 certified.** Every right-hand side is at least
+  0.015 below the re-solved proven bound.
+- **Generic full-model check on a sample** (30 s each): 9 of 10 (l,S) proved (1 hit the time limit), 7 of 7
+  fresh window cuts and 10 of 10 logged window cuts proved.
+- **Known solutions:** no cut removes any of the 18 feasible solutions SCIP found in 30 s.
+
+**Harness fixes found while building the benchmark:**
+
+- SCIP aborted the whole solve ("branchexecps() is a fundamental callback") whenever it had to branch without
+  an LP solution while the agent's branching rule was installed. It happened with window cuts on s2. The
+  agent's rule now steps aside in that case.
+- The harness now records hook CPU time, wall time per pause, and (with `--log-cuts`) every cut.
+
+## 10. Cross-cutting lessons
 
 1. **The agent reliably diagnoses structure** from an unlabeled matrix and
    writes valid code. In every pilot, what it found was already exploited by
