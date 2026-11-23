@@ -81,76 +81,58 @@ The parameters are the demand $d_{it}$ for item $i$ in period $t$; the setup cos
 
 \textbf{Instances.} We generate our own instances so that we control difficulty and can solve each one to optimality offline. Six instances, \texttt{s1}--\texttt{s6}, have $N=15$ items and $T=30$ periods: 1,350 columns (450 binary) and 930 rows. Demands are integers in $[0,119]$, about 20\% of them zero and none in the first two periods; costs, processing and setup times are drawn uniformly; capacity is set for about 92\% average utilization. Variables and rows have generic names (\texttt{c17}, \texttt{r402}), and the agent never sees the generator, so it has to infer the structure itself. At our budget default SCIP leaves gaps between about 0.5\% and 3\%. Optimal values come from 2-hour solves: \pend{z* for s1--s6}. As a second family we use capacitated facility location (60 sites $\times$ 200 customers with capacity/demand ratio 1.6, and $80 \times 200$ with ratio 1.3).
 
-\textbf{Solver and budget.} We solve every instance with the MIP solver SCIP~10.0, called from Python
-through PySCIPOpt~6.3.0~\cite{maher2016pyscipopt}. Each solve runs on one thread and gets a budget of 60\,s of
-SCIP \emph{CPU} time, the processor time spent on the solve itself. We use CPU time rather than wall-clock
-time because wall-clock time depends on how busy the machine is: under load, default SCIP processed 5,599
-nodes in 60 wall-clock seconds instead of 9,625 on the same seed. The agents' sub-MIPs and our analysis LPs
-are solved with the open-source solver HiGHS~1.16~\cite{huangfu2018parallelizing}. All benchmark runs use
-one node of MIT's Engaging cluster (two AMD EPYC 9474F 48-core processors); the compared arms run interleaved on that node with
-the same number of solves at a time, so they all see the same machine load.
+\textbf{Solver and budget.} We solve every instance with the MIP solver SCIP~10.0, called from Python through PySCIPOpt~6.3.0~\cite{maher2016pyscipopt}. Each solve runs on one thread and gets a budget of 60\,s of SCIP \emph{CPU} time, the processor time spent on the solve itself. We use CPU time rather than wall-clock time because wall-clock time depends on how busy the machine is: under load, default SCIP processed 5,599 nodes in 60 wall-clock seconds instead of 9,625 on the same seed. The agents' sub-MIPs and our analysis LPs are solved with the open-source solver HiGHS~1.16~\cite{huangfu2018parallelizing}. All benchmark runs use one node of MIT's Engaging cluster (two AMD EPYC 9474F 48-core processors); the compared arms run interleaved on that node with the same number of solves at a time, so they all see the same machine load.
 
 % ---------------------------------------------------------------------------------------------------------
 \section{Approach}\label{sec:method}
 
 \subsection{An agent in the loop}
 
-\Cref{fig:harness} shows the harness. SCIP calls four Python functions from a file the agent owns,
-\texttt{policy.py}:
-\texttt{separate} returns cuts, called at every LP round of every node;
-\texttt{branch} may choose a branching variable;
-\texttt{heuristic} returns candidate solutions, which SCIP checks for feasibility (\texttt{trySol}) before
-keeping one;
-\texttt{probe} returns diagnostics for the agent. Cuts enter as global rows. If a hook raises an error, the
-harness logs it and skips that call, so a buggy policy loses work but cannot corrupt the solve.
+\Cref{fig:harness} shows the harness. SCIP calls four Python functions from a file the agent owns, \texttt{policy.py}: \texttt{separate} returns cuts, called at every LP round of every node; \texttt{branch} may choose a branching variable; \texttt{heuristic} returns candidate solutions, which SCIP checks for feasibility (\texttt{trySol}) before keeping one; \texttt{probe} returns diagnostics for the agent. Cuts enter as global rows. If a hook raises an error, the harness logs it and skips that call, so a buggy policy loses work but cannot corrupt the solve.
 
-The solve pauses when SCIP's clock reaches 25, 50 and 75\% of the budget, so every policy gets the same
-three pauses however fast it processes nodes. At each pause the harness writes a dump: bounds and gap,
-SCIP's full statistics, the node log, open nodes, the incumbent, and the root LP's values and duals. The
-agent reads the dump, edits \texttt{policy.py}, and signals the harness, which reloads the file and resumes
-the same solve. The agent may read only the dump, its own files and the harness source, may not change
-SCIP's parameters, and must run anything that affects the solve inside a hook, where SCIP's CPU clock charges
-it. Our agents are Claude coding agents~\pend{model version}, started with a fixed prompt and no notes
-on this project's earlier results.
+The solve pauses when SCIP's clock reaches 25, 50, and 75\% of the budget, so every policy gets the same three pauses however fast it processes nodes. At each pause, the harness writes a dump: bounds and gap, SCIP's full statistics, the node log, open nodes, the incumbent, and the root LP's values and duals. The agent reads the dump, edits \texttt{policy.py}, and signals the harness, which reloads the file and resumes the same solve. The agent may read only the dump, its own files, and the harness source, may not change SCIP's parameters, and must run anything that affects the solve inside a hook, where SCIP's CPU clock charges it. Our agents are Claude Opus 5.5 coding agents (Anthropic), started with a fixed prompt and no notes on this project's earlier results.
 
 \begin{figure}[t]
 \centering
 \resizebox{\columnwidth}{!}{%
-\begin{tikzpicture}[x=0.122cm, y=1cm, font=\scriptsize,
-  seg/.style={draw=black!55, fill=#1, minimum height=0.42cm, inner sep=0pt},
-  agent/.style={draw=black!55, rounded corners=2pt, fill=black!4, align=center, inner sep=2pt,
-                text width=1.35cm, minimum height=0.85cm}]
-  % solve timeline
-  \foreach \a/\b/\v/\c in {0/15/v0/blue!10, 15/30/v1/blue!18, 30/45/v2/blue!26, 45/60/v3/blue!34} {
-    \node[seg=\c, minimum width={(\b-\a)*0.122cm}, anchor=south west] at (\a,0) {\texttt{policy \v}};
+\begin{tikzpicture}[x=0.13cm, y=1cm, font=\footnotesize,
+  wait/.style={draw=black!35, rounded corners=2pt, fill=black!3, align=center, inner sep=3pt,
+               text width=1.25cm}]
+  % the solve, one policy version per stretch
+  \foreach \a/\b/\v/\c in {0/15/0/blue!7, 15/30/1/blue!13, 30/45/2/blue!19, 45/60/3/blue!25} {
+    \filldraw[fill=\c, draw=black!45] (\a,0) rectangle (\b,0.55);
+    \node at ({(\a+\b)/2},0.275) {policy v\v};
   }
-  \node[anchor=south west, align=left] at (0,0.48)
-    {SCIP branch-and-bound: hooks \texttt{separate}, \texttt{branch}, \texttt{heuristic} at every node};
-  \draw[-{Latex[length=1.6mm]}] (0,-0.08) -- (62,-0.08);
-  \foreach \t in {0,15,30,45,60} \draw (\t,-0.13) -- (\t,-0.03) node[pos=0, below=1pt] {\t};
-  \node[anchor=west] at (62.3,-0.08) {CPU s};
-  % pauses and agent
-  \foreach \t/\w in {15/{A 240 s\\B 210 s}, 30/{A 101 s\\B 67 s}, 45/{A 67 s\\B 39 s}} {
-    \draw[densely dashed, black!60] (\t,0.42) -- (\t,0.0); \draw[densely dashed, black!60] (\t,-0.43) -- (\t,-0.62);
-    \node[agent, below=0.62cm] at (\t,0) (ag\t) {read dump,\\edit policy,\\resume};
-    \node[below=0pt of ag\t, align=center, text=black!65] {LLM wait:\\\w};
+  % pauses
+  \foreach \t/\k in {15/1, 30/2, 45/3} {
+    \draw[-{Latex[length=1.6mm]}, black!70] (\t,1.05) -- (\t,0.6);
+    \node[above, text=black!80] at (\t,1.05) {pause \k};
   }
-  \node[anchor=west, align=left, text=black!70] at (-1,-1.25) {clock\\stopped\\at pauses};
+  % time axis
+  \draw[-{Latex[length=1.6mm]}, black!70] (0,-0.12) -- (63.5,-0.12);
+  \foreach \t in {0,15,30,45,60} {
+    \draw[black!70] (\t,-0.17) -- (\t,-0.07);
+    \node[below, text=black!80] at (\t,-0.17) {\t};
+  }
+  \node[text=black!80] at (30,-0.78) {SCIP CPU time (s)};
+  % LLM time, outside the budget
+  \node[text=black!80] at (30,-1.3) {LLM wait at each pause (SCIP clock stopped)};
+  \foreach \t/\w in {15/{A 240 s\\B 210 s}, 30/{A 101 s\\B 67 s}, 45/{A 67 s\\B 39 s}}
+    \node[wait, anchor=north] at (\t,-1.55) {\w};
 \end{tikzpicture}}
-\caption{The harness. SCIP's CPU clock runs only while SCIP and the agent's code run; at each pause it stops
-while the agent reads the solver state and edits its policy. Wait times are from the two sessions of
-\cref{sec:res-primal}.}
+\caption{The harness. SCIP solves the instance and calls the agent's policy (\texttt{separate},
+\texttt{branch}, \texttt{heuristic}) at every node. At each pause SCIP's clock stops; the agent reads a dump
+of the solver state and edits its policy, and the same solve resumes with the new version. Wait times are
+from the two sessions of \cref{sec:res-primal}.}
 \label{fig:harness}
 \end{figure}
 
 \subsection{How we prove the agent's cuts are valid}\label{sec:validity}
 
-A cut is \emph{valid} if every integer-feasible solution satisfies it. Validity is what keeps SCIP's
-answer correct: SCIP proves optimality for the model plus every added cut, so one invalid cut could remove
-the true optimum and make SCIP report a wrong value with a ``proof''. We use three levels of evidence.
+A cut is \emph{valid} if every integer-feasible solution satisfies it. Validity is what keeps SCIP's answer correct: SCIP proves optimality for the model plus every added cut, so one invalid cut could remove the true optimum and make SCIP report a wrong value with a ``proof''. We use three levels of evidence.
 
 \textbf{1. A written proof for each cut family.} The agent wrote two families. For an item $i$, periods
-$k\le l$ and any $S\subseteq\{k,\dots,l\}$, with $D_{tl}=\sum_{u=t}^{l} d_{iu}$, the \lS{}
+$k\le l$, and any $S\subseteq\{k,\dots,l\}$, with $D_{tl}=\sum_{u=t}^{l} d_{iu}$, the \lS{}
 inequality~\cite{barany1984strong} is
 \begin{equation}
 s_{i,k-1} + \textstyle\sum_{t\in S} x_{it} + \sum_{t\in\{k..l\}\setminus S} D_{tl}\, y_{it} \;\ge\; D_{kl}.
@@ -210,7 +192,7 @@ SCIP's process; \emph{throughput loss}, the nodes the solve no longer reaches be
 SCIP's clock is stopped, plus the tokens the agent uses.
 
 \textbf{Our assumption.} For the in-solver comparison we assume LLM inference time is negligible next to
-solving time, and charge only hook CPU. On our 60-second instances this is not true (\cref{sec:res-overhead}),
+solving time, and charge only hook CPU. On our 60-second instances, this is not true (\cref{sec:res-overhead}),
 so we state why it is still the right comparison. The LLM's time is a fixed cost per pause that does not grow
 with the instance. And what the agent produces is ordinary code: every replay in our benchmark runs it with
 no LLM calls. The LLM's cost is therefore paid once per instance family and amortized over every solve that
@@ -604,11 +586,7 @@ this instance from recall.
 \appendix
 
 \subsection*{Use of AI tools}
-LLM agents are the object of study in this project: the agents in our experiments are Claude coding agents,
-and their prompts, transcripts and code are in the repository. We also used AI assistants as a tool, under
-the course's updated policy, for writing and debugging code, running and analyzing experiments, and editing
-this report. All results were checked against the logged data, and the team takes responsibility for the
-content.
+LLM agents are the object of study in this project: the agents in our experiments are Claude coding agents, and their prompts, transcripts and code are in the repository. We also used AI assistants as a tool, under the course's updated policy, for writing and debugging code, running and analyzing experiments, and revising this report. All results were checked against the logged data, and the team takes responsibility for the content.
 
 \subsection*{Reproducing the results}
 {\raggedright All numbers come from scripts in the repository: root bounds from \texttt{analysis/overlap/root\_closure.py},
