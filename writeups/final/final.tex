@@ -43,39 +43,19 @@ sizing.
 
 % ---------------------------------------------------------------------------------------------------------
 \section{Introduction}
+\textbf{The problem.} Solvers such as SCIP~\cite{achterberg2009scip} are general-purpose and blind to what a model means. They apply the same separators, branching rules and primal heuristics to every instance. An LLM coding agent works the other way around. It can read a model and a solver log, guess the structure behind them, and write code for that one instance. In this project, we investigate what happens when we put such an agent inside a running branch-and-bound solve. The solver pauses a few times; at each pause the agent reads the solver state and rewrites the cut, branching and heuristic code that the solver calls at every node, and the same solve continues. Every cut the agent adds must be provably valid, so that SCIP's final answer is still a certified optimum or a certified bound.
 
-\textbf{The problem.} Solvers such as SCIP~\cite{achterberg2009scip} are general-purpose and blind to what a model means: they apply the same separators, branching rules and primal heuristics to every instance. An LLM coding agent works the other way around. It can read a model and a solver log, guess the structure behind them, and write code for that one instance. We ask what happens when we put such an agent inside a running branch-and-bound solve. The solver pauses a few times; at each pause the agent reads the solver state and rewrites the cut, branching and heuristic code that the solver calls at every node, and the same solve continues. Every cut the agent adds must be provably valid, so that SCIP's final answer is still a certified optimum or a certified bound.
+\textbf{Why it matters.} SCIP's defaults are very good on average, because they are tuned over thousands of instances, but they are not tailored to any one of them. Experts can still gain by writing cuts and heuristics for a specific problem class, and that expertise is slow and expensive to apply. Most work on LLMs for solvers automates it offline, designing components over a distribution of instances (\cref{sec:related}). An agent in the loop could go further: adapt to the instance in front of it, and react to what the solver is actually doing. Today, this loop is slow: the agent needs minutes per decision, while the solver needs milliseconds (\cref{sec:res-overhead}). But LLMs are becoming faster and cheaper, and if that continues, an agent that tailors the solver to each instance during the solve could become practical. Before that happens, two questions need answers: (1) Does the agent add anything the solver does not already have, and where does its effort pay off? (2) What does it cost? At today's speeds, the agent's own response time would erase any speedup, and one benchmark win would not tell us why it happened. We therefore care more about explaining what the agent does, with optimization theory, than about winning a benchmark race. We want to understand which cuts the agent writes, why they do or do not move the bound, and which of its changes help.
 
-\textbf{Why it matters.} Most work on LLMs for solvers designs components offline, over a distribution of
-instances (\cref{sec:related}). An agent in the loop could instead adapt to the instance in front of it, and
-react to what the solver is actually doing. Before anyone builds on that idea, two questions need answers.
-Does the agent add anything the solver does not already have? And what does it cost? We care more about
-explaining what the agent does, with optimization theory, than about winning a benchmark race.
-
-\textbf{What we did.} We built a harness around SCIP, wrote validity certificates for agent cuts, and ran
-agents on generated lot-sizing and facility-location instances. Our findings:
+\textbf{What we did.} We built a harness around SCIP, wrote validity certificates for agent cuts, and ran agents on generated lot-sizing and facility-location instances. Our key findings include:
 \begin{itemize}
-  \item \emph{The agent reads structure well.} From an unlabeled matrix it identified production, setup and
-  inventory variables and wrote exact \lS{} separation; told to use the data, it built Lagrangian
-  time-window cuts (\cref{sec:res-structure}).
-  \item \emph{Its cuts are valid, mostly not implied, and still useless for the bound.} Every cut is
-  certified (\cref{sec:res-valid}). SCIP's generic cuts already exceed the \lS{} closure on all six
-  instances (\cref{sec:res-closure}). 94.3\% of the cuts remove points of SCIP's relaxation, but almost
-  none remove points near its optimum (\cref{sec:res-implied}), and the window cuts are absorbed by the LP
-  in a way LP duality explains (\cref{sec:res-absorb}).
-  \item \emph{The primal side is where the agent helped.} With a heuristic hook, both agent sessions wrote
-  fix-and-optimize heuristics that produced every improving solution after the first pause
-  (\cref{sec:res-primal}).
-  \item \emph{The costs are measurable.} We separate the agent code's CPU time, which the solver budget
-  charges, from the LLM's own time, which it does not (\cref{sec:res-overhead}).
+  \item \emph{The agent reads structure well.} From an unlabeled matrix it identified production, setup, and   inventory variables and wrote exact \lS{} separation; told to use the data, it built Lagrangian time-window cuts (\cref{sec:res-structure}).
+  \item \emph{Its cuts are valid, mostly not implied, and still useless for the bound.} Every cut is   certified (\cref{sec:res-valid}). SCIP's generic cuts already exceed the \lS{} closure on all six instances (\cref{sec:res-closure}). 94.3\% of the cuts remove points of SCIP's relaxation, but almost none remove points near its optimum (\cref{sec:res-implied}), and the window cuts are absorbed by the LP   in a way LP duality explains (\cref{sec:res-absorb}).
+  \item \emph{The primal side is where the agent helped.} With a heuristic hook, both agent sessions wrote   fix-and-optimize heuristics that produced every improving solution after the first pause (\cref{sec:res-primal}).
+  \item \emph{The costs are measurable.} We separate the agent code's CPU time, which the solver budget charges, from the LLM's own time, which it does not (\cref{sec:res-overhead}).
 \end{itemize}
-The rest of the report follows the course's questions: the problem and data (\cref{sec:data}), our approach
-(\cref{sec:method}), findings (\cref{sec:results}), impact (\cref{sec:impact}), and what we would do with
-another week (\cref{sec:next}).
 
-We moved to this topic from our registered one, learned warm starts for the simplex method, after a pilot
-showed warm starts to be fragile: an optimal basis with 10\% of its columns corrupted made HiGHS 5$\times$
-slower than no warm start at all.
+\Cref{sec:data} describes the problem and the instances we use, and \cref{sec:method} explains our approach. \Cref{sec:results} presents our findings, \cref{sec:impact} discusses what they mean in practice, and \cref{sec:next} covers what we would do with another week.
 
 % ---------------------------------------------------------------------------------------------------------
 \section{Related work}\label{sec:related}
