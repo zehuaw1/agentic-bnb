@@ -35,16 +35,7 @@ Video: \pend{link to the 5-minute video} \,\textperiodcentered\, Code: \url{http
 \maketitle
 
 \section*{Abstract}
-MIP solvers run the same cuts, branching rules and heuristics on every model. We put an LLM coding agent
-inside a running SCIP solve: the solve pauses three times, the agent reads the solver state and rewrites
-its own cut, branching and heuristic code, and the same solve resumes. On capacitated lot sizing, the agent
-recognized the problem's structure from an unlabeled matrix and wrote cuts that we certify as valid. They
-barely move the bound: SCIP's generic cuts are already stronger, and an implication test shows why. Most of
-the agent's cuts remove parts of SCIP's relaxation, but almost none remove points near its optimum. The
-agent helped on the primal side instead: in two sessions, its fix-and-optimize heuristics found every
-improving solution after the first pause. We also measure what the agent costs. Its code used half of the
-CPU budget, and the solve waited 5--7 times its own length for the LLM. \pend{One sentence on the
-benchmark over 6 instances $\times$ 10 seeds.}
+Mixed-integer programming (MIP) solvers run the same cuts, branching rules, and heuristics on every model. An LLM coding agent, by contrast, can read one specific model and the solver's progress on it, and write code tailored to that instance. We put an LLM coding agent inside a running SCIP solve: the solve pauses three times, the agent reads the solver state and rewrites its own cut, branching and heuristic code, and the same solve resumes. On capacitated lot sizing, the agent recognized the problem's structure from an unlabeled matrix and wrote cuts that we certify as valid. The agent's cuts barely move the bound, as SCIP's generic cuts are already stronger, and we have conducted an implication test to show why. Most of the agent's cuts remove parts of SCIP's relaxation, but almost none remove points near its optimum. The agent helped on the primal side instead: in two sessions, its fix-and-optimize heuristics found every improving solution after the first pause. We also measure what the agent costs. Its code used half of the CPU budget, and the solve waited 5--7 times its own length for the LLM. \pend{One sentence on the benchmark over 6 instances $\times$ 10 seeds.}
 
 \smallskip
 \noindent\textit{Index Terms}---Mixed-integer programming, branch-and-cut, cutting planes, LLM agents, lot
@@ -53,14 +44,7 @@ sizing.
 % ---------------------------------------------------------------------------------------------------------
 \section{Introduction}
 
-\textbf{The problem.} Solvers such as SCIP~\cite{achterberg2009scip} are general-purpose and blind to what a
-model means: they apply the same separators, branching rules and primal heuristics to every instance. An LLM
-coding agent works the other way around. It can read a model and a solver log, guess the structure behind
-them, and write code for that one instance. We ask what happens when we put such an agent inside a running
-branch-and-bound solve. The solver pauses a few times; at each pause the agent reads the solver state and
-rewrites the cut, branching and heuristic code that the solver calls at every node, and the same solve
-continues. Every cut the agent adds must be provably valid, so that SCIP's final answer is still a certified
-optimum or a certified bound.
+\textbf{The problem.} Solvers such as SCIP~\cite{achterberg2009scip} are general-purpose and blind to what a model means: they apply the same separators, branching rules and primal heuristics to every instance. An LLM coding agent works the other way around. It can read a model and a solver log, guess the structure behind them, and write code for that one instance. We ask what happens when we put such an agent inside a running branch-and-bound solve. The solver pauses a few times; at each pause the agent reads the solver state and rewrites the cut, branching and heuristic code that the solver calls at every node, and the same solve continues. Every cut the agent adds must be provably valid, so that SCIP's final answer is still a certified optimum or a certified bound.
 
 \textbf{Why it matters.} Most work on LLMs for solvers designs components offline, over a distribution of
 instances (\cref{sec:related}). An agent in the loop could instead adapt to the instance in front of it, and
