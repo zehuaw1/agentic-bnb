@@ -1,0 +1,68 @@
+{
+ "ls_15_30_s1": {
+  "cpu_time": 7200.0,
+  "dual": 123177.58117759982,
+  "gap": 0.0053752227563134535,
+  "nodes": 1925463,
+  "primal": 123839.6881150133,
+  "scip_version": 10.0,
+  "status": "timelimit",
+  "time_limit": 7200.0,
+  "wall_time": 7810.8
+ },
+ "ls_15_30_s2": {
+  "cpu_time": 7200.0,
+  "dual": 123260.93640698073,
+  "gap": 0.013998133016985758,
+  "nodes": 1148009,
+  "primal": 124986.35939060387,
+  "scip_version": 10.0,
+  "status": "timelimit",
+  "time_limit": 7200.0,
+  "wall_time": 7662.3
+ },
+ "ls_15_30_s3": {
+  "cpu_time": 6668.2,
+  "dual": 112835.70973645929,
+  "gap": 0.0,
+  "nodes": 748014,
+  "primal": 112835.70973645929,
+  "scip_version": 10.0,
+  "status": "optimal",
+  "time_limit": 7200.0,
+  "wall_time": 6878.6
+ },
+ "ls_15_30_s4": {
+  "cpu_time": 7200.0,
+  "dual": 127480.73210807308,
+  "gap": 0.0019279054536708708,
+  "nodes": 1329550,
+  "primal": 127726.50290674219,
+  "scip_version": 10.0,
+  "status": "timelimit",
+  "time_limit": 7200.0,
+  "wall_time": 7713.3
+ },
+ "ls_15_30_s5": {
+  "cpu_time": 7200.2,
+  "dual": 111764.95170875579,
+  "gap": 0.0009096813180339441,
+  "nodes": 623384,
+  "primal": 111866.62219733621,
+  "scip_version": 10.0,
+  "status": "timelimit",
+  "time_limit": 7200.0,
+  "wall_time": 7403.6
+ },
+ "ls_15_30_s6": {
+  "cpu_time": 7200.0,
+  "dual": 118559.56503060179,
+  "gap": 0.003877614527137539,
+  "nodes": 2114144,
+  "primal": 119019.29332229556,
+  "scip_version": 10.0,
+  "status": "timelimit",
+  "time_limit": 7200.0,
+  "wall_time": 7827.1
+ }
+}

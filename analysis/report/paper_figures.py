@@ -3,6 +3,7 @@
   implication_survival.pdf  share of the agent's (l,S) cuts violated by more than v, over SCIP's whole
                             root LP relaxation and over the parts of it near its optimum
   session_primal.pdf        incumbent value over CPU time: default SCIP vs the two agent sessions
+  bench_dual.pdf            replay benchmark: change in the final dual bound vs default SCIP, paired by seed
 
 No titles inside the figures: the LaTeX captions carry them.
 Usage: python analysis/report/paper_figures.py
@@ -91,6 +92,42 @@ def fig_sessions():
     save(fig, "session_primal")
 
 
+def fig_bench(name="bench_ls", out="bench_dual"):
+    f = RES / f"{name}.csv"
+    if not f.exists():
+        return print(f"{out}: skipped (needs results/{name}.csv)")
+    rows = list(csv.DictReader(open(f)))
+    names = {"ls_root_only": "(l,S), root", "ls_all_nodes": "(l,S), all nodes", "window_v4": "Window cuts",
+             "A_final": "Session A policy", "B_final": "Session B policy"}
+    base = {(r["instance"], r["seed"]): float(r["dual"]) for r in rows if r["policy"] == "noop"}
+    insts = sorted({r["instance"] for r in rows})
+    arms = [a for a in names if any(r["policy"] == a for r in rows)]
+    fig, ax = plt.subplots(figsize=(W, 2.15))
+    width = 0.8 / len(arms)
+    for j, inst in enumerate(insts):
+        d0 = [float(r["dual"]) for r in rows if r["policy"] == "noop" and r["instance"] == inst]
+        q1, q3 = np.percentile(d0, [25, 75])
+        ax.add_patch(plt.Rectangle((j - 0.45, -(q3 - q1) / 2), 0.9, q3 - q1, color=GRID, zorder=1, lw=0))
+    for k, a in enumerate(arms):
+        for j, inst in enumerate(insts):
+            d = [float(r["dual"]) - base[(r["instance"], r["seed"])] for r in rows
+                 if r["policy"] == a and r["instance"] == inst and (r["instance"], r["seed"]) in base]
+            x = j + (k - (len(arms) - 1) / 2) * width
+            ax.scatter(x + np.linspace(-width * 0.25, width * 0.25, len(d)), d, s=5, color=C[k + 1], alpha=0.8,
+                       linewidths=0, zorder=3, label=names[a] if j == 0 else None)
+            ax.plot([x - width * 0.4, x + width * 0.4], [np.median(d)] * 2, color=INK, lw=1.2, zorder=4)
+    ax.axhline(0, color=INK2, lw=0.8, zorder=2)
+    ax.set_xticks(range(len(insts)), [i.replace("ls_15_30_", "") for i in insts])
+    ax.set_xlim(-0.55, len(insts) - 0.45)
+    ax.grid(axis="x", visible=False)
+    ax.set_xlabel("Instance")
+    ax.set_ylabel("Dual bound minus default\n(same seed)")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.27), ncol=3, fontsize=6.5, handletextpad=0.2,
+              columnspacing=1.0, markerscale=1.6)
+    save(fig, out)
+
+
 if __name__ == "__main__":
     fig_implication()
     fig_sessions()
+    fig_bench()
