@@ -11,9 +11,13 @@ dependencies = [
     "scipy",
 ]
 
+[project.optional-dependencies]
+report = ["matplotlib>=3.8"]
+
 [project.scripts]
 agentbnb-harness = "agentbnb.harness:main"
 agentbnb-baseline = "agentbnb.baseline:main"
+agentbnb-runner = "agentbnb.runner:main"
 
 [build-system]
 requires = ["hatchling"]

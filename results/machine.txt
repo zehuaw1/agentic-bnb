@@ -1,0 +1,8 @@
+host: node2509
+date: Sun Nov 22 21:14:01 EST 2026
+jobs: 32
+CPU(s):              192
+Thread(s) per core:  2
+Socket(s):           2
+Model name:          AMD EPYC 9474F 48-Core Processor
+slurm job: 30109558, cpus: 40

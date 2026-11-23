@@ -1,0 +1,628 @@
+% !TeX program = pdflatex
+% Final report, 6.C571 Optimization, Fall 2026.
+% Build:  latexmk -pdf final.tex   (or pdflatex, bibtex, pdflatex, pdflatex)
+% Red [bracketed] text marks numbers that come from the Engaging runs and are not in yet.
+\documentclass[conference,letterpaper,11pt]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+\usepackage{microtype}
+\usepackage{cite}
+
+\definecolor{pending}{HTML}{C62828}
+\newcommand{\pend}[1]{{\color{pending}[#1]}}   % placeholder: filled in from the Engaging runs
+\newcommand{\lS}{\texorpdfstring{$(l,S)$}{(l,S)}}
+\newcommand{\RR}{\mathcal{R}}
+\newtheorem{proposition}{Proposition}
+
+\begin{document}
+
+\title{An AI Agent Inside Branch-and-Bound}
+
+\author{\IEEEauthorblockN{Yibo Cheng \qquad Avril Cui \qquad Zehua Wang}
+\IEEEauthorblockA{Massachusetts Institute of Technology \\
+6.C571 Optimization, Fall 2026 \,\textperiodcentered\, Computational project \\
+Video: \pend{link to the 5-minute video} \,\textperiodcentered\, Code: \url{https://github.com/zehuaw1/agentic-bnb}}}
+
+\maketitle
+
+\section*{Abstract}
+Mixed-integer programming (MIP) solvers run the same cuts, branching rules, and heuristics on every model. An LLM coding agent, by contrast, can read one specific model and the solver's progress on it, and write code tailored to that instance. We put an LLM coding agent inside a running SCIP solve: the solve pauses three times, the agent reads the solver state and rewrites its own cut, branching and heuristic code, and the same solve resumes. On capacitated lot sizing, the agent recognized the problem's structure from an unlabeled matrix and wrote cuts that we certify as valid. The agent's cuts barely move the bound, as SCIP's generic cuts are already stronger, and we have conducted an implication test to show why. Most of the agent's cuts remove parts of SCIP's relaxation, but almost none remove points near its optimum. The agent helped on the primal side instead: in two sessions, its fix-and-optimize heuristics found every improving solution after the first pause. We also measure what the agent costs. Its code used half of the CPU budget, and the solve waited 5--7 times its own length for the LLM. Replayed over 6 instances and 10 seeds each, none of the agent's cut families moves SCIP's final dual bound beyond seed-to-seed noise.
+
+\smallskip
+\noindent\textit{Index Terms}---Mixed-integer programming, branch-and-cut, cutting planes, LLM agents, lot
+sizing.
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Introduction}
+\textbf{The problem.} Solvers such as SCIP~\cite{achterberg2009scip} are general-purpose and blind to what a model means. They apply the same separators, branching rules and primal heuristics to every instance. An LLM coding agent works the other way around. It can read a model and a solver log, guess the structure behind them, and write code for that one instance. In this project, we investigate what happens when we put such an agent inside a running branch-and-bound solve. The solver pauses a few times; at each pause the agent reads the solver state and rewrites the cut, branching and heuristic code that the solver calls at every node, and the same solve continues. Every cut the agent adds must be provably valid, so that SCIP's final answer is still a certified optimum or a certified bound.
+
+\textbf{Why it matters.} SCIP's defaults are very good on average, because they are tuned over thousands of instances, but they are not tailored to any one of them. Experts can still gain by writing cuts and heuristics for a specific problem class, and that expertise is slow and expensive to apply. Most work on LLMs for solvers automates it offline, designing components over a distribution of instances (\cref{sec:related}). An agent in the loop could go further: adapt to the instance in front of it, and react to what the solver is actually doing. Today, this loop is slow: the agent needs minutes per decision, while the solver needs milliseconds (\cref{sec:res-overhead}). But LLMs are becoming faster and cheaper, and if that continues, an agent that tailors the solver to each instance during the solve could become practical. Before that happens, two questions need answers: (1) Does the agent add anything the solver does not already have, and where does its effort pay off? (2) What does it cost? At today's speeds, the agent's own response time would erase any speedup, and one benchmark win would not tell us why it happened. We therefore care more about explaining what the agent does, with optimization theory, than about winning a benchmark race. We want to understand which cuts the agent writes, why they do or do not move the bound, and which of its changes help.
+
+\textbf{What we did.} We built a harness around SCIP, wrote validity certificates for agent cuts, and ran agents on generated lot-sizing and facility-location instances. Our key findings include:
+\begin{itemize}
+  \item \emph{The agent reads structure well.} From an unlabeled matrix it identified production, setup, and   inventory variables and wrote exact \lS{} separation; told to use the data, it built Lagrangian time-window cuts (\cref{sec:res-structure}).
+  \item \emph{Its cuts are valid, mostly not implied, and still useless for the bound.} Every cut is   certified (\cref{sec:res-valid}). SCIP's generic cuts already exceed the \lS{} closure on all six instances (\cref{sec:res-closure}). 94.3\% of the cuts remove points of SCIP's relaxation, but almost none remove points near its optimum (\cref{sec:res-implied}), and the window cuts are absorbed by the LP   in a way LP duality explains (\cref{sec:res-absorb}).
+  \item \emph{The primal side is where the agent helped.} With a heuristic hook, both agent sessions wrote   fix-and-optimize heuristics that produced every improving solution after the first pause (\cref{sec:res-primal}).
+  \item \emph{The costs are measurable.} We separate the agent code's CPU time, which the solver budget charges, from the LLM's own time, which it does not (\cref{sec:res-overhead}).
+\end{itemize}
+
+\Cref{sec:data} describes the problem and the instances we use, and \cref{sec:method} explains our approach. \Cref{sec:results} presents our findings, \cref{sec:impact} discusses what they mean in practice, and \cref{sec:next} covers what we would do with another week.
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Related work}\label{sec:related}
+\textbf{LLMs that design solver components offline.} Lawless et al.~\cite{lawless2024coldstart} use an LLM to choose which of SCIP's separators to enable from a problem description, and Zheng et al.~\cite{zheng2026llmcut} extend this to cut selection. EvoCut~\cite{yazdani2025evocut} evolves new inequalities for a problem class with an LLM and screens them on a verification set. LLM4Branch~\cite{hou2026llm4branch} evolves branching programs, MILP-Evo~\cite{nie2026milpevo} jointly evolves a cut selector and a branching rule inside SCIP, and Xu et al.~\cite{xu2026agentic} use agents to write SCIP constraint handlers. All of these search across a distribution of instances before solving. None of them adapts to the one instance being solved, or reacts to what the solver is doing during the solve. They also judge a new component by benchmark speed, or, for cuts, by an empirical screen, without asking whether it adds anything the solver's own components do not already provide.
+
+\textbf{Agents inside a run.} Reactive optimizers~\cite{bai2026reactive} put a coding agent inside one neural network training run, rewriting the optimizer as training proceeds. We know of no work that does the same inside a MIP solve, where every cut must be provably valid and a solve takes seconds to minutes, so the agent's own time is no longer small. In our setting, the agent works on one instance, inside one solve, writes new cut, branching and heuristic code at runtime, and we prove each of its cuts valid, audit it against the solver's own relaxation, and measure its cost.
+
+\textbf{Lot sizing.} The \lS{} inequalities of Barany, Van Roy and Wolsey~\cite{barany1984strong} describe the convex hull of uncapacitated single-item lot sizing~\cite{pochet2006production}. SCIP's generic flow cover and mixed-integer rounding cuts~\cite{marchand2001aggregation} recover much of their strength automatically. How much such a specialist family still adds once a modern solver's cuts are in, and where in the relaxation, is rarely measured directly; our implication test measures it cut by cut. Fix-and-optimize~\cite{helber2010fix} is a standard matheuristic for lot sizing; the agents rediscovered it.
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Problem and data}\label{sec:data}
+
+\textbf{Lot sizing.} Our main family is multi-item capacitated lot sizing with setup times. We plan production of $N$ items over $T$ periods, indexed by $i=1,\dots,N$ and $t=1,\dots,T$. The decision variables are the amount $x_{it}\ge0$ of item $i$ produced in period $t$, the setup indicator $y_{it}\in\{0,1\}$, equal to 1 if item $i$ is set up for production in period $t$, and the stock $s_{it}\ge0$ of item $i$ held at the end of period $t$. The problem formulation is:
+
+\begin{align}
+\min\ & \textstyle\sum_{i,t} \big( f_i\, y_{it} + h_i\, s_{it} \big) \notag\\
+\text{s.t. }\ & s_{i,t-1} + x_{it} - s_{it} = d_{it}, \quad s_{i0} = 0, \label{eq:bal}\\
+& x_{it} \le M_{it}\, y_{it}, \label{eq:setup}\\
+& \textstyle\sum_i \big( a_i\, x_{it} + \sigma_i\, y_{it} \big) \le C_t, \label{eq:cap}\\
+& x, s \ge 0,\ y \in \{0,1\}. \notag
+\end{align}
+The parameters are the demand $d_{it}$ for item $i$ in period $t$; the setup cost $f_i$, paid each time item $i$ is set up; the holding cost $h_i$ per unit of item $i$ in stock at the end of a period; the processing time $a_i$, which is the capacity used to produce one unit of item $i$; the setup time $\sigma_i$, the capacity used by each setup of item $i$; and the capacity $C_t$ available in period $t$. The objective is the total setup and holding cost. Constraint \eqref{eq:bal} is inventory balance: stock carried in plus production minus stock carried out equals demand, starting from zero stock. Constraint \eqref{eq:setup} allows production only in a period with a setup, where $M_{it}=\min\{\sum_{u=t}^{T} d_{iu},\,(C_t-\sigma_i)/a_i\}$ is the most item $i$ can usefully or physically produce in period $t$: its remaining demand, or what capacity allows after the setup. Constraint \eqref{eq:cap} limits the production and setup time used in each period to the capacity. The structure is rich enough that a solver's generic cuts and a specialist's cuts might differ, which is what we want to test.
+
+\textbf{Instances.} We generate our own instances so that we control difficulty and can solve each one to optimality offline. Six instances, \texttt{s1}--\texttt{s6}, have $N=15$ items and $T=30$ periods: 1,350 columns (450 binary) and 930 rows. Demands are integers in $[0,119]$, about 20\% of them zero and none in the first two periods; costs, processing and setup times are drawn uniformly; capacity is set for about 92\% average utilization. Variables and rows have generic names (\texttt{c17}, \texttt{r402}), and the agent never sees the generator, so it has to infer the structure itself. At our budget default SCIP leaves gaps between about 0.5\% and 3\%. As reference values we ran default SCIP for 2 CPU hours on each instance: it proves \texttt{s3} optimal, and on the other five it ends with gaps of 0.09--1.40\% between its best solution and its proven bound. We compare solutions against these best known values. As a second family we use capacitated facility location (60 sites $\times$ 200 customers with capacity/demand ratio 1.6, and $80 \times 200$ with ratio 1.3).
+
+\textbf{Solver and budget.} We solve every instance with the MIP solver SCIP~10.0, called from Python through PySCIPOpt~6.3.0~\cite{maher2016pyscipopt}. Each solve runs on one thread and gets a budget of 60\,s of SCIP \emph{CPU} time, the processor time spent on the solve itself. We use CPU time rather than wall-clock time because wall-clock time depends on how busy the machine is: under load, default SCIP processed 5,599 nodes in 60 wall-clock seconds instead of 9,625 on the same seed. The agents' sub-MIPs and our analysis LPs are solved with the open-source solver HiGHS~1.16~\cite{huangfu2018parallelizing}. All benchmark runs use one node of MIT's Engaging cluster (two AMD EPYC 9474F 48-core processors); the compared arms run interleaved on that node with the same number of solves at a time, so they all see the same machine load.
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Approach}\label{sec:method}
+
+\subsection{An agent in the loop}
+
+\Cref{fig:harness} shows the harness. SCIP calls four Python functions from a file the agent owns, \texttt{policy.py}: \texttt{separate} returns cuts, called at every LP round of every node; \texttt{branch} may choose a branching variable; \texttt{heuristic} returns candidate solutions, which SCIP checks for feasibility (\texttt{trySol}) before keeping one; \texttt{probe} returns diagnostics for the agent. Cuts enter as global rows. If a hook raises an error, the harness logs it and skips that call, so a buggy policy loses work but cannot corrupt the solve.
+
+The solve pauses when SCIP's clock reaches 25, 50, and 75\% of the budget, so every policy gets the same three pauses however fast it processes nodes. At each pause, the harness writes a dump: bounds and gap, SCIP's full statistics, the node log, open nodes, the incumbent, and the root LP's values and duals. The agent reads the dump, edits \texttt{policy.py}, and signals the harness, which reloads the file and resumes the same solve. The agent may read only the dump, its own files, and the harness source, may not change SCIP's parameters, and must run anything that affects the solve inside a hook, where SCIP's CPU clock charges it. Our agents are Claude Opus 5.5 coding agents (Anthropic), started with a fixed prompt and no notes on this project's earlier results.
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[x=0.13cm, y=1cm, font=\footnotesize,
+  wait/.style={draw=black!35, rounded corners=2pt, fill=black!3, align=center, inner sep=3pt,
+               text width=1.25cm}]
+  % the solve, one policy version per stretch
+  \foreach \a/\b/\v/\c in {0/15/0/blue!7, 15/30/1/blue!13, 30/45/2/blue!19, 45/60/3/blue!25} {
+    \filldraw[fill=\c, draw=black!45] (\a,0) rectangle (\b,0.55);
+    \node at ({(\a+\b)/2},0.275) {policy v\v};
+  }
+  % pauses
+  \foreach \t/\k in {15/1, 30/2, 45/3} {
+    \draw[-{Latex[length=1.6mm]}, black!70] (\t,1.05) -- (\t,0.6);
+    \node[above, text=black!80] at (\t,1.05) {pause \k};
+  }
+  % time axis
+  \draw[-{Latex[length=1.6mm]}, black!70] (0,-0.12) -- (63.5,-0.12);
+  \foreach \t in {0,15,30,45,60} {
+    \draw[black!70] (\t,-0.17) -- (\t,-0.07);
+    \node[below, text=black!80] at (\t,-0.17) {\t};
+  }
+  \node[text=black!80] at (30,-0.78) {SCIP CPU time (s)};
+  % LLM time, outside the budget
+  \node[text=black!80] at (30,-1.3) {LLM wait at each pause (SCIP clock stopped)};
+  \foreach \t/\w in {15/{A 240 s\\B 210 s}, 30/{A 101 s\\B 67 s}, 45/{A 67 s\\B 39 s}}
+    \node[wait, anchor=north] at (\t,-1.55) {\w};
+\end{tikzpicture}}
+\caption{The harness. SCIP solves the instance and calls the agent's policy (\texttt{separate},
+\texttt{branch}, \texttt{heuristic}) at every node. At each pause SCIP's clock stops; the agent reads a dump
+of the solver state and edits its policy, and the same solve resumes with the new version. Wait times are
+from the two sessions of \cref{sec:res-primal}.}
+\label{fig:harness}
+\end{figure}
+
+\subsection{How we prove the agent's cuts are valid}\label{sec:validity}
+
+A cut is \emph{valid} if every integer-feasible solution satisfies it. Validity is what keeps SCIP's answer correct: SCIP proves optimality for the model plus every added cut, so one invalid cut could remove the true optimum and make SCIP report a wrong value with a ``proof''. We use three levels of evidence.
+
+\textbf{1. A written proof for each cut family.} The agent wrote two families. For an item $i$, periods
+$k\le l$, and any $S\subseteq\{k,\dots,l\}$, with $D_{tl}=\sum_{u=t}^{l} d_{iu}$, the \lS{}
+inequality~\cite{barany1984strong} is
+\begin{equation}
+s_{i,k-1} + \textstyle\sum_{t\in S} x_{it} + \sum_{t\in\{k..l\}\setminus S} D_{tl}\, y_{it} \;\ge\; D_{kl}.
+\label{eq:ls}
+\end{equation}
+\emph{Proof.} Fix a feasible solution. If $y_{it}=0$ for every $t\notin S$, then $x_{it}=0$ there by
+\eqref{eq:setup}, and summing \eqref{eq:bal} from $k$ to $l$ gives
+$s_{i,k-1}+\sum_{t\in S}x_{it} = D_{kl}+s_{il} \ge D_{kl}$. Otherwise let $p$ be the first $t\notin S$ with
+$y_{ip}=1$. Its term contributes $D_{pl}$, and summing \eqref{eq:bal} from $k$ to $p-1$ gives
+$s_{i,k-1}+\sum_{t\in S,\,t<p} x_{it} \ge D_{k,p-1}$; the two add up to $D_{kl}$. $\square$
+The proof uses only item $i$'s rows \eqref{eq:bal}--\eqref{eq:setup}, so it holds in the full model.
+
+The second family, \emph{Lagrangian time-window cuts}, bounds the cost inside a window of periods
+$[k,l]$: for any multipliers $\pi,\rho$,
+\begin{multline*}
+\textstyle\sum_{i}\sum_{t=k}^{l}(f_i y_{it}+h_i s_{it}) \\
++ \textstyle\sum_i \pi_i s_{i,k-1} - \sum_i \rho_i s_{il} \;\ge\; \underline{z}(k,l,\pi,\rho),
+\end{multline*}
+where $\underline{z}$ is a lower bound on the \emph{window subproblem}: the same objective minimized subject
+to all of the model's rows for periods $k..l$, with entry stock free. Any feasible solution restricted to the
+window is feasible for the subproblem, so the cut holds; the multipliers affect its strength, not its
+validity. The code uses SCIP's proven \emph{dual} bound for $\underline{z}$, not its best solution, so a
+subproblem stopped by its time limit still gives a valid cut.
+
+\textbf{2. A computational certificate for each cut.} For an \lS{} cut on item $i$ we maximize its violation
+over item $i$'s single-item set (rows \eqref{eq:bal}--\eqref{eq:setup}, $y$ binary). That set contains the
+projection of every feasible solution, so a maximum $\le 0$ proves the cut valid; each such MIP has 90
+variables and solves in milliseconds. For a window cut we re-solve its subproblem to optimality and check
+that the cut's right-hand side is at most the proven bound. For any cut, with or without a written proof,
+the generic certificate is one MIP: maximize the violation over the full model; a dual bound $\le 0$ is a
+proof and a feasible point with positive violation is a counterexample. This costs a full MIP solve, so we
+run it on a random sample of each family.
+
+\textbf{3. A check against known solutions.} No cut may remove any feasible solution SCIP found. This shows
+only that a cut keeps the solutions we know, not that it is valid, so we never use it as the argument.
+
+\subsection{Measuring overlap with SCIP}\label{sec:overlap}
+
+\textbf{Root closure.} At the root we compare the bound from SCIP's own cuts, from the agent's \lS{} cuts with
+SCIP's separators off, and from both, with the agent's cuts forced in.
+
+\textbf{Implication test.} Let $\RR$ be SCIP's final root LP relaxation (1,588 rows on \texttt{s1}) with
+optimum $z_\RR$. For a cut $a^\top x\ge b$ we solve
+\[
+v_\delta \;=\; \max\,\{\, b - a^\top x \;:\; x\in\RR,\ c^\top x \le z_\RR + \delta \,\}.
+\]
+With $\delta=\infty$, $v_\infty\le 0$ means SCIP's relaxation already \emph{implies} the cut. Smaller
+$\delta$ asks whether the cut removes points that are \emph{nearly optimal}; only those can move the bound.
+We use $\delta\in\{0,10,100\}$, where $\delta=0$ is the optimal face.
+
+\subsection{Accounting for the LLM's cost}\label{sec:cost}
+
+The agent adds three different costs, measured separately:
+\emph{hook CPU}, the time its code spends inside SCIP, which the CPU budget charges because hooks run in
+SCIP's process; \emph{throughput loss}, the nodes the solve no longer reaches because of that time; and
+\emph{LLM time}, the wall-clock time the solve waits at pauses, which the budget does not charge because
+SCIP's clock is stopped, plus the tokens the agent uses.
+
+\textbf{Our assumption.} For the in-solver comparison we assume LLM inference time is negligible next to
+solving time, and charge only hook CPU. On our 60-second instances, this is not true (\cref{sec:res-overhead}),
+so we state why it is still the right comparison. The LLM's time is a fixed cost per pause that does not grow
+with the instance. And what the agent produces is ordinary code: every replay in our benchmark runs it with
+no LLM calls. The LLM's cost is therefore paid once per instance family and amortized over every solve that
+reuses the policy, and inside a session it becomes small next to solves that take hours.
+
+\subsection{Experiments}\label{sec:experiments}
+
+\textbf{Agent sessions.} An agent works inside one solve of \texttt{s1} (seed 0) and produces a final policy,
+a transcript, notes with forecasts, and every policy version. Sessions are expensive and stochastic: one
+session is an anecdote.
+
+\textbf{Frozen-policy replay.} The main quantitative evidence replays policies \emph{without} the agent, over
+10 solver seeds on each of the six instances, five of which no agent saw. Arms are added one element at a
+time (\cref{tab:arms}), so each element's contribution is measured separately, as the course asks. We
+report medians of paired differences to default SCIP with bootstrap 95\% intervals, and compare them with a
+noise floor: the interquartile range of default SCIP across seeds. Outcomes are the final gap and the dual
+bound, and, for policies with a heuristic, SCIP's primal-dual integral (the time integral of the relative
+gap, in \%$\cdot$s; cf.~\cite{berthold2013measuring}), which rewards both good bounds and finding them early.
+The cut arms ran together in one job on one node; the session policies run in a second job with their own
+default-SCIP baseline.
+
+\begin{table}[t]
+\centering
+\caption{Incremental benchmark arms. All are replayed as fixed code with no LLM calls.}
+\label{tab:arms}
+\footnotesize
+\begin{tabular}{@{}lp{5.6cm}@{}}
+\toprule
+Arm & What it adds \\
+\midrule
+Default SCIP & Nothing: the same harness with empty hooks (baseline) \\
+\lS{}, root & Agent's exact \lS{} separation at the root only \\
+\lS{}, all nodes & The same at every node \\
+Window cuts & Agent's Lagrangian time-window cuts \\
+Session A, B & Final policies of the two sessions: \lS{} cuts plus fix-and-optimize heuristic \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Findings}\label{sec:results}
+
+\subsection{The agent reads the structure}\label{sec:res-structure}
+
+Given only the MPS file of \texttt{s1}, a fresh agent identified the production, setup and inventory
+columns, the balance, setup and capacity rows, and wrote exact \lS{} separation. Told in a second round to
+use the instance's numbers, it found two facts we had not told it: items do not interact in pairs (solving
+item pairs exactly gave exactly the sum of single-item optima), and capacity is saturated in 20 of 30
+periods at the root LP. It then built the time-window cuts, which couple items through capacity. Access to
+the data changed \emph{what} the agent wrote. Neither round changed the outcome: in pilot replays on three
+seeds, the \lS{} policy won one seed and lost two, and the window policy tied default SCIP's dual bound
+(mean 122,801 vs 122,800) while spending 6--8\,s, 11--14\% of the budget, on window subproblems. The rest of
+this section explains why.
+
+\subsection{SCIP's generic cuts already cover the \lS{} closure}\label{sec:res-closure}
+
+\Cref{tab:closure} compares root bounds. With SCIP's own separators off, the agent's \lS{} cuts recover
+99.6--99.8\% of the bound improvement that SCIP's generic cuts achieve, on every instance. So the agent
+reproduces almost everything SCIP finds, from the cut family a lot-sizing specialist would write first. But
+SCIP's cuts are still slightly stronger, and forcing every violated agent cut in on top of SCIP's
+\emph{lowers} SCIP's root bound on all six instances (on \texttt{s1}: 122,414 vs 122,594): the extra rows
+crowd the LP and change which cuts SCIP's own separators find and keep. After SCIP's root, exact separation
+still finds violated \lS{} inequalities for 1--87 (item, horizon) pairs per instance, but by at most 9.8
+units, and usually by less than 2.
+
+\begin{table}[t]
+\centering
+\caption{Root bounds (seed 0). ``Recovers'' is the agent's bound gain over the LP as a share of SCIP's, which
+does not depend on $z^*$.}
+\label{tab:closure}
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+& & SCIP's & Agent \lS{}, & SCIP + agent & \\
+Inst. & LP & own cuts & SCIP cuts off & cuts forced & Recovers \\
+\midrule
+s1 & 36,790 & 122,594 & 122,306 & 122,414 & 99.7\% \\
+s2 & 33,370 & 122,691 & 122,343 & 122,550 & 99.6\% \\
+s3 & 32,358 & 112,202 & 111,999 & 112,019 & 99.8\% \\
+s4 & 38,235 & 127,020 & 126,706 & 126,913 & 99.7\% \\
+s5 & 33,686 & 111,162 & 111,010 & 111,093 & 99.8\% \\
+s6 & 32,628 & 117,750 & 117,458 & 117,668 & 99.7\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Not implied, but not useful for the bound}\label{sec:res-implied}
+
+If SCIP's cuts are stronger, are the agent's cuts simply implied by them? Mostly not. We ran the implication
+test of \cref{sec:overlap} on all 11,459 \lS{} cuts the agent's separator produces on \texttt{s1} (the 11,070
+of the pure \lS{} closure plus those found when re-converging after window cuts) and on its window cuts.
+\Cref{fig:implication} and \cref{tab:implication} show the result.
+
+\begin{itemize}
+  \item \textbf{94.3\% are not implied.} 10,803 cuts remove some point of SCIP's relaxation, by a median of
+  183 and up to 437 demand units. 72 of 78 window cuts are not implied either.
+  \item \textbf{Almost none bite at the optimum.} Only 99 \lS{} cuts are violated at SCIP's LP optimum, by
+  at most 0.18 units. On the whole optimal face, 3,786 are violated, by at most 0.32. No window cut is
+  violated anywhere within cost $+100$ of the optimum.
+  \item \textbf{So the bound does not move.} Adding all 11,459 \lS{} cuts and all window cuts to SCIP's final
+  root LP raises its optimum from 122,618.79 to 122,618.86, by 0.06.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/implication_survival}
+\caption{How far the agent's \lS{} cuts reach into SCIP's root relaxation on \texttt{s1}. Each curve is the
+share of the 11,459 cuts violated by more than $v$ somewhere in a region: the whole relaxation, and the parts
+of it within cost $+100$, $+10$ and $+0$ of its optimum. Violations collapse near the optimum.}
+\label{fig:implication}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Implication test on \texttt{s1}. Violations are in the cut's own units (demand for \lS{}, cost for
+window cuts); ``max'' is the largest over the cuts in each row.}
+\label{tab:implication}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+& \lS{} cuts & Window cuts \\
+\midrule
+Cuts tested & 11,459 & 78 \\
+Not implied by SCIP's root LP & 10,803 (94.3\%) & 72 (92.3\%) \\
+Median / max violation over $\RR$ & 183 / 437 & 487 / 2,595 \\
+Violated at $\RR$'s optimum & 99 (max 0.18) & 0 \\
+Violated on the optimal face & 3,786 (max 0.32) & 0 \\
+Violated within cost $+10$ & 5,489 (max 106) & 0 \\
+Violated within cost $+100$ & 7,538 (max 196) & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{A worked case.} One \lS{} cut for a single item over an 11-period window has right-hand side 670 and
+12 terms. Somewhere in SCIP's relaxation it is violated by 392 units, more than half its right-hand side, so
+it is far from implied. At SCIP's LP optimum it holds with slack 150, and it still holds with slack 40 at
+every point that costs at most 100 more than the optimum. The points it removes are real but expensive:
+the LP never needs to go there. At the other extreme, the cut most violated at the optimum (by 0.18) covers
+one item over 27 periods; within cost $+100$ it is violated by up to 32. Both cases show the same thing.
+
+\textbf{Interpretation.} SCIP's root LP is degenerate: many points share its optimal cost. The agent's cuts
+remove large regions of the relaxation, but near the optimum they remove only points that cost a little
+more, or that violate them by tiny amounts, and the LP can always reach an equally cheap point that
+satisfies all of them. The cuts are \emph{valid, not redundant, and useless for the bound}. The lesson for
+anyone adding a cut family to a solver: whether a cut is implied is the wrong test, and its violation at one
+LP point is a poor proxy. What matters is whether it removes points near the optimum.
+
+\subsection{Why the window cuts are absorbed}\label{sec:res-absorb}
+
+The window cuts show the same effect from the duality side. Starting from the plain LP (bound 36,790), one
+round of window cuts with the agent's multipliers raises the bound to 113,606. A second round finds no
+violated window cut, and starting from the \lS{} closure (122,268) the first round already finds none.
+
+The reason is in the duals. The first round works because the plain LP holds almost no stock at the window
+boundaries, and each cut forces the window's full cost. The LP responds by carrying 200--640 units of stock
+across each boundary. After the cuts enter, the dual prices of the balance rows \eqref{eq:bal} at every
+window boundary are \emph{exactly zero}: the value of boundary stock has moved into the cuts' own dual
+prices. The agent priced boundary stock with the balance-row duals, so its next cuts value that stock at
+zero and their bounds become weak. The correct price adds each cut's dual times its coefficient on the
+boundary stock, as in Lagrangian or Benders pricing. And even with better prices each cut removes one
+configuration of the 30-dimensional boundary stock, and the LP shifts its stock around it.
+
+A cut's violation and its bound gain are different things. We also priced the windows by column
+generation (up to 80 iterations per window and round, multipliers bounded by $10^4$). From the plain LP, its
+cuts were violated by up to 5.7 million at the current LP point, yet four rounds raised the bound only from
+36,790 to 42,263, far less than one round with the agent's prices. Column generation converged on 2 of 5
+windows in the first round and on none afterwards, with the multipliers at their bound, so these prices are
+not optimal either; from the \lS{} closure neither pricing finds a violated window cut. The bound gain from a
+cut is the change in the LP's optimal value, set by the cheapest point that satisfies it, and not by how far
+the current point is from it.
+
+\subsection{Every agent cut is certified valid}\label{sec:res-valid}
+
+\Cref{tab:cert} summarizes the certificates of \cref{sec:validity}. All 11,459 \lS{} cuts are proved valid
+by the single-item MIP; the largest bound on any violation is $8\times10^{-11}$. All 78 logged window cuts
+are certified: each right-hand side is at least 0.015 below the re-solved proven bound. All 3,559 cuts
+logged during the two agent sessions of \cref{sec:res-primal} are proved as well, and no cut removes any
+known feasible solution.
+
+\begin{table}[t]
+\centering
+\caption{Validity certificates on \texttt{s1}. Full-model checks use a 30\,s limit per cut.}
+\label{tab:cert}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Cuts & Certificate & Checked & Proved & Refuted \\
+\midrule
+\lS{} & single-item MIP & 11,459 & 11,459 & 0 \\
+Window & subproblem re-solve & 78 & 78 & 0 \\
+\lS{} & full-model MIP (sample) & 10 & 9$^a$ & 0 \\
+Window & full-model MIP (sample) & 17 & 17 & 0 \\
+Sessions A, B & single-item MIP & 3,559 & 3,559 & 0 \\
+All & 18 known solutions & 11,544 & -- & 0 \\
+\bottomrule
+\multicolumn{5}{@{}l}{\scriptsize $^a$ The tenth reached the time limit, undecided.}
+\end{tabular}}
+\end{table}
+
+\textbf{A numerical trap.} With SCIP's default tolerances, 9 of the \lS{} cuts first came out ``violated'',
+by up to $4\times10^{-4}$. Each such point had a setup variable at $4$--$8\times10^{-7}$, which SCIP's
+integrality tolerance accepts as zero, and with $M_{it}\approx900$ that lets a few $10^{-4}$ units of
+production through without a setup. The cuts were valid; the certificate was too loose. With a feasibility
+tolerance of $10^{-9}$ every one is proved. Certificates for cuts with big-$M$ coefficients need tighter
+tolerances than the solve itself.
+
+\subsection{The primal side is where the agent helped}\label{sec:res-primal}
+
+We then gave the agent a heuristic hook and ran two independent sessions, A and B, on \texttt{s1} with
+the same fixed prompt, asking each to work on both the primal and the dual side. Both followed the same arc.
+At the first pause each recognized lot sizing, added exact \lS{} separation, and, by computing the \lS{}
+closure itself, found that SCIP's root cuts already beat it. Each then wrote a fix-and-optimize heuristic:
+keep SCIP's incumbent, free the setups of a window of periods or a group of items, and solve that sub-MIP
+with HiGHS inside the hook under a CPU cap. At later pauses both moved CPU toward the heuristic and to
+larger neighbourhoods as the small ones stopped improving. Neither changed branching.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/session_primal}
+\caption{Best solution over solving time on \texttt{s1}, seed 0. Until the first pause the solves are
+identical. Afterwards every improvement in sessions A and B came from the agent's heuristic.}
+\label{fig:sessions}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Agent sessions on \texttt{s1}, seed 0, 60\,s CPU. Default SCIP is a separate run on the same seed.
+PDI: primal-dual integral (\%$\cdot$s, lower is better).}
+\label{tab:sessions}
+\footnotesize
+\setlength{\tabcolsep}{2.6pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Run & Gap & Primal & Dual & PDI & Nodes & Agent sols. \\
+\midrule
+Default SCIP & 1.334\% & 124,370 & 122,732 & 262.3 & 3,645 & -- \\
+Session A & 1.163\% & 124,068 & 122,642 & 257.2 & 1,030 & 8 of 8 \\
+Session B & 1.081\% & 124,005 & 122,678 & 250.2 & 895 & 9 of 9 \\
+\midrule
+A, final policy & 1.275\% & 124,269 & 122,704 & 360.7 & 874 & -- \\
+B, final policy & 1.251\% & 124,198 & 122,664 & 362.5 & 727 & -- \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\Cref{fig:sessions} and \cref{tab:sessions} show the result. At the first pause both sessions stood at a
+2.44\% gap, the same solve up to that point. Afterwards the agent's heuristic produced every improving
+solution in both sessions: SCIP accepted all 8 and all 9 of the solutions they submitted. Both ended with a
+better solution than default SCIP on the same seed (124,068 and 124,005 vs 124,370; the best known is 123,840) and a smaller gap. The
+dual bound moved by at most 80 during the sessions and ended \emph{below} default SCIP's, because the
+heuristic used half of the CPU budget and the tree reached only about a quarter as many nodes. The
+primal-dual integral improved only slightly (257 and 250 vs 262).
+
+\textbf{A session is an adaptive schedule; its final policy is not.} Replaying each session's final policy
+from the start, with no agent, ends with a better solution than default SCIP but a much \emph{worse}
+primal-dual integral (361 and 363). The final versions run the large, expensive neighbourhoods from the
+first second; the sessions switched to them only after 45\,s, once the small ones were exhausted. Replaying a
+final policy measures something different from the session that wrote it.
+
+\textbf{Forecasts.} At each pause the agents gave 80\% intervals for the next pause's primal and dual bound.
+8 of 12 intervals contained the realized value (A 5 of 6, B 3 of 6), against 80\% nominal; most misses were
+on the dual bound.
+
+These are two sessions on one seed of one instance: enough to show the mechanism, not to establish an
+effect. We are replaying both final policies over all six instances and 10 seeds in a separate job:
+\pend{results of the session-policy replay}.
+
+\subsection{Incremental benchmark}\label{sec:res-bench}
+
+\Cref{tab:bench} and \cref{fig:bench} replay the three cut policies without the agent over all six
+instances and 10 seeds each, 240 solves in total including default SCIP. None of them changes the outcome.
+Each arm's median change in the final dual bound is between $-8$ and $-2$, with a 95\% interval that
+contains zero, and each is small next to default SCIP's own seed-to-seed spread (interquartile range 21--55
+per instance, median 34.5). Each arm raises the dual bound in fewer than half of the 60 paired runs
+(24--29), and per instance the median changes range from $-32$ to $+9$. The final gaps are slightly larger
+than default SCIP's (median 0.94--1.00\% vs 0.91\%), and so are the best solutions found: 0.26--0.28\% above
+the best known solution, against 0.21\% for default SCIP.
+
+What the cut arms do change is how far the tree gets. Separating \lS{} cuts at every node takes only 2.8\% of
+the budget in hook time, but the median run adds 13,950 cuts and explores 24\% fewer nodes, most likely
+because every node's LP grows with the added rows. Window cuts spend 10.3\% of the budget on subproblems for
+a median of 7 cuts, and explore 15\% fewer nodes. This is the root-node result of
+\cref{sec:res-closure,sec:res-implied} carried through the tree: cuts that SCIP's relaxation almost implies
+near its optimum do not move the bound later in the search either, and they still cost time.
+
+\begin{table}[t]
+\centering
+\caption{Frozen-policy replay of the agent's cut policies on lot sizing: 6 instances $\times$ 10 seeds,
+60\,s CPU each. $\Delta$ dual is the median paired difference in the final dual bound to default SCIP on the
+same instance and seed, with a bootstrap 95\% interval; for scale, default SCIP's interquartile range across
+seeds is 34.5 (median over instances). Gap and nodes are medians; hook CPU is a share of the budget.}
+\label{tab:bench}
+\footnotesize
+\setlength{\tabcolsep}{2.6pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Arm & Gap & $\Delta$ dual [95\% CI] & Higher & Nodes & Hook CPU \\
+\midrule
+Default SCIP & 0.91\% & -- & -- & 6,634 & 0.0\% \\
+\lS{}, root & 0.94\% & $-8.2$ [$-27.1$, $2.7$] & 24/60 & 6,400 & 0.3\% \\
+\lS{}, all nodes & 1.00\% & $-7.7$ [$-21.0$, $10.6$] & 28/60 & 5,025 & 2.8\% \\
+Window cuts & 0.95\% & $-2.3$ [$-19.2$, $8.4$] & 29/60 & 5,460 & 10.3\% \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/bench_dual}
+\caption{Final dual bound of each cut policy minus default SCIP's on the same instance and seed (higher is
+better). Each dot is one seed, black bars are medians, and the gray band is default SCIP's interquartile
+range across seeds.}
+\label{fig:bench}
+\end{figure}
+
+\textbf{Facility location.} On the second family the agent's cover and cardinality cuts make no difference
+either. Default SCIP solves all 20 runs to optimality, in a median of 10.3\,s and 7.8\,s on the two
+instances, and so does the agent's policy, which is slower on the same seed by a median of 0.5\,s and 0.3\,s
+and spends about 0.4\,s in its hooks. It explores fewer nodes on the tighter instance (142 vs 211) but not
+on the looser one (172 vs 177). In the pilot, SCIP found the optimum at the root and the LP already implied
+the agent's capacity cuts, so most of the work was proving the bound.
+
+\subsection{What the LLM costs}\label{sec:res-overhead}
+
+\Cref{tab:overhead} reports the costs of \cref{sec:cost}. Agent code is charged inside the budget: cut
+separation is cheap (0.1--0.2\,s per session), while the fix-and-optimize heuristics used 28--30\,s, half of
+the 60\,s budget, by the agents' own caps. That is the main reason the sessions explored about a quarter of
+default SCIP's nodes. In the benchmark, separating \lS{} cuts at every node costs only 2.8\% of the budget in hook time but
+24\% of the nodes (\cref{sec:res-bench}).
+
+The LLM's own time is not charged, and on these instances it dominates: the solve waited 407\,s and 315\,s
+for the agent, 5--7 times the 60\,s solve. The first pause is the longest (210--240\,s) because the agent has
+to understand the model; later pauses took 39--101\,s. Each session used about 120k tokens and 24--26 tool calls.
+
+\begin{table}[t]
+\centering
+\caption{The agent's costs in the two sessions (60\,s CPU budget each).}
+\label{tab:overhead}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Cost & Charged? & Session A & Session B \\
+\midrule
+Hook CPU, heuristic & in budget & 27.8\,s & 30.1\,s \\
+Hook CPU, cut separation & in budget & 0.2\,s & 0.1\,s \\
+Nodes (default SCIP: 3,645) & in budget & 1,030 & 895 \\
+LLM wait, pauses 1/2/3 & not charged & 240/101/67\,s & 210/67/39\,s \\
+LLM wait, total & not charged & 407\,s & 315\,s \\
+Wall time of the whole solve & -- & 468\,s & 377\,s \\
+Tokens & not charged & 117k & 121k \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+So the assumption of \cref{sec:cost} does not hold for a single 60-second solve. It is reasonable in two
+settings: when a policy written once is reused on many solves of the same family, which is what our replays
+measure, and when solves take hours, so that a few minutes per pause is small. We expect the agent's benefit,
+if any, to show more on larger instances, where SCIP's default heuristics struggle and pauses are cheap
+relative to the solve. Our results do not show this; it is the first experiment we would run next
+(\cref{sec:next}).
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Impact}\label{sec:impact}
+
+For anyone using LLMs to extend a solver, our results show where that effort pays off and where the solver
+already covers it: on primal heuristics rather than new cuts. On lot sizing, the cut family a specialist
+would write first was already matched by SCIP's generic cuts, while a heuristic the agents wrote in minutes
+improved the incumbent repeatedly. Concretely:
+\begin{itemize}
+  \item \textbf{Point agents at the primal side} when the solver's generic cuts are strong for the problem
+  class, and give them a heuristic hook.
+  \item \textbf{Test a new cut family near the optimum, not by violation.} The implication test on the
+  near-optimal region is cheap (one LP per cut), and it explains why 11,459 valid cuts, violated by up to
+  437 somewhere in the relaxation, moved the bound by 0.06.
+  \item \textbf{Require a certificate, not a check against known solutions.} A per-cut MIP certificate is
+  cheap for structured families; with big-$M$ coefficients it needs a tighter tolerance than the solve.
+  \item \textbf{Report the LLM's time separately} from the solver's, and replay the agent's code without the
+  agent before crediting it with an effect.
+\end{itemize}
+The overlap and implication tests are also a simple check of whether any new cut family adds anything,
+whether a human or an LLM wrote it. More broadly, our harness, fairness rules and overlap tests lay a
+foundation for future work on developing solvers with LLM agents, whether the goal is faster solves or
+better solutions.
+
+% ---------------------------------------------------------------------------------------------------------
+\section{Limitations and next steps}\label{sec:next}
+
+\textbf{Limitations.} We ran two agent sessions on one instance and one seed; the replays give the statistical
+evidence, but only for the policies those sessions wrote. All instances are generated, from two families.
+The agents ran small diagnostics at pauses, outside the CPU budget, to choose neighbourhood shapes; none of
+their results entered the solve directly, but this compute is not charged. The agent may draw on prior
+knowledge: \lS{} inequalities and fix-and-optimize are textbook methods, so we cannot separate reasoning about
+this instance from recall.
+
+\textbf{If we had another week}, we would:
+\begin{enumerate}
+  \item \textbf{Test larger instances} with hour-long budgets, to see whether the LLM's fixed cost becomes
+  small and whether the agent's heuristics matter more where SCIP's struggle.
+  \item \textbf{Replay the session, not the final policy:} record when each policy version was active and
+  replay that schedule over seeds, since the schedule is what helped.
+  \item \textbf{Run the comparisons we planned but did not reach:} agents given only the problem class vs the
+  full data, and two agents splitting the primal and dual side vs one agent doing both, with three sessions
+  per condition.
+  \item \textbf{Fix the window-cut pricing} with the cut duals and iterate it to a Lagrangian fixed point, to
+  measure how much of the absorption is structural.
+  \item \textbf{Let the agent certify its own cuts:} run the full-model certificate on each new cut family
+  inside the loop before the harness accepts it.
+\end{enumerate}
+
+% ---------------------------------------------------------------------------------------------------------
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\appendix
+
+\subsection*{Use of AI tools}
+LLM agents are the object of study in this project: the agents in our experiments are Claude coding agents, and their prompts, transcripts and code are in the repository. We also used AI assistants as a tool, under the course's updated policy, for writing and debugging code, running and analyzing experiments, and revising this report. All results were checked against the logged data, and the team takes responsibility for the content.
+
+\subsection*{Reproducing the results}
+{\raggedright All numbers come from scripts in the repository: root bounds from \texttt{analysis/overlap/root\_closure.py},
+the implication test from \texttt{analysis/overlap/implication.py}, certificates from
+\texttt{analysis/certify/certify\_cuts.py}, sessions from \texttt{experiments/sessions/}, and the benchmark
+from \texttt{experiments/run\_benchmark.sh}. Tables and figures are generated by \texttt{analysis/report/}.\par}
+
+\end{document}

@@ -1,5 +1,9 @@
 """[CG variant] Iterate Lagrangian time-window cuts on the LP (outside SCIP's tree) to a fixed point.
 usage: python iterate_cg.py --instance MPS [--out DIR] {plain|ls} [rounds] [tlim] [cg_iters]
+Defaults (Nov 22 fix): multipliers boxed at |u| <= BIG=10000 (env BIG), far above any cost in the instance
+(setup costs <= 1200, holding <= 5 per period), and up to 200 CG iterations per window. The Nov 3 pilot used
+BIG=50 and 25 iterations; the box was binding (sum pi = 15 x 50) and CG had not converged, so its cuts were
+not the best Lagrangian cuts. Each window now records whether CG converged and whether the box was active.
 Multipliers (pi,rho) chosen by exact separation: column generation over window-MIP solutions
 (Dantzig-Wolfe master on boundary inventories), i.e. the best Lagrangian cut for this window at x*.
 plain: start from the LP relaxation.  ls: LP + (l,S) cuts separated to convergence first."""
@@ -22,7 +26,7 @@ D = np.array(P["d"]); CUM = np.concatenate([np.zeros((N, 1)), D.cumsum(1)], 1)
 X = lambda i, t: 30*i+t; Y = lambda i, t: 450+30*i+t; S = lambda i, t: 900+30*i+t
 WINDOWS = [(0, 9), (10, 19), (20, 29), (5, 14), (15, 24)]
 mode = sys.argv[1]; R = int(sys.argv[2]) if len(sys.argv) > 2 else 20; TL = float(sys.argv[3]) if len(sys.argv) > 3 else 5.0
-CGI = int(sys.argv[4]) if len(sys.argv) > 4 else 40
+CGI = int(sys.argv[4]) if len(sys.argv) > 4 else 200
 INF = highspy.kHighsInf
 
 h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("solver", "simplex")
@@ -89,7 +93,7 @@ def price(k, l, pi, rho):
     return (m.getDualbound(), m.getPrimalbound(), None,
             np.array([g(e) for e in ent]), np.array([g(e) for e in ext]), m.getStatus(), sol, m, cst)
 
-def separate(k, l, v, pool, big=float(os.environ.get('BIG', 50))):
+def separate(k, l, v, pool, big=float(os.environ.get('BIG', 1e4))):
     """Exact Lagrangian separation at x* for window [k,l] by column generation. Returns best (viol, pi, rho, z)."""
     se = np.array([v[S(i, k-1)] for i in range(N)]) if k else np.zeros(0)
     sx = np.array([v[S(i, l)] for i in range(N)]) if l < T-1 else np.zeros(0)
@@ -119,10 +123,12 @@ def separate(k, l, v, pool, big=float(os.environ.get('BIG', 50))):
         print(f"   [{k},{l}] it{it} master {mval:.1f} lb {lb:.1f} wc {wc:.1f} st {st}", flush=True) if os.environ.get("VERB") else None
         if lb - wc > best[0]: best = (lb - wc, pi, rho, zb)
         if sol is not None: pool.append((cost, np.concatenate([e, x])))
+        box_active = bool(np.any(np.abs(du[:nr-1]) >= big*(1 - 1e-9)))
         if mval - lb <= 1e-5*max(1.0, abs(mval)): break
-    return best, mval - wc, it + 1
+    converged = bool(mval - lb <= 1e-5*max(1.0, abs(mval)))
+    return best, mval - wc, it + 1, converged, box_active
 
-log = dict(mode=mode, tlim=TL, cgi=CGI, windows=WINDOWS, rounds=[]); t0 = time.process_time(); w0 = time.time()
+log = dict(mode=mode, tlim=TL, cgi=CGI, big=float(os.environ.get("BIG", 1e4)), windows=WINDOWS, rounds=[]); t0 = time.process_time(); w0 = time.time()
 z, v, dual = solve(); log["lp0"] = z; print(f"LP {z:.1f}", flush=True)
 if mode == "ls":
     for itl in range(200):
@@ -133,8 +139,8 @@ pools = {w: [] for w in WINDOWS}; small = 0
 for r in range(1, R+1):
     tot, maxv, n, wl = 0.0, 0.0, 0, []
     for k, l in WINDOWS:
-        (viol, pi, rho, zb), mgap, its = separate(k, l, v, pools[(k, l)])
-        wl.append(dict(k=k, l=l, viol=viol, master_viol=mgap, cg_iters=its,
+        (viol, pi, rho, zb), mgap, its, conv, box = separate(k, l, v, pools[(k, l)])
+        wl.append(dict(k=k, l=l, viol=viol, master_viol=mgap, cg_iters=its, converged=conv, box_active=box,
                        pi_sum=float(sum(pi)) if pi else None, rho_sum=float(sum(rho)) if rho else None))
         if viol > 1e-6*max(1, abs(zb)):
             idx, val = [], []

@@ -1,0 +1,66 @@
+{
+ "status": "timelimit",
+ "primal": 124370.06868610892,
+ "dual": 122732.41789850737,
+ "gap": 0.013343261834504032,
+ "nodes": 3645,
+ "lp_iters": 309389,
+ "solve_time": 60.0,
+ "pauses": 0,
+ "my_cuts": 0,
+ "my_branches": 0,
+ "policy_errors": 0,
+ "heur_calls": 0,
+ "heur_submitted": 0,
+ "heur_accepted": 0,
+ "agent_solutions": [],
+ "incumbents": [
+  [
+   0.08,
+   253754.2631057597
+  ],
+  [
+   0.12,
+   234483.78220076984
+  ],
+  [
+   2.55,
+   154155.96892913402
+  ],
+  [
+   4.41,
+   125587.27067912478
+  ],
+  [
+   18.49,
+   125089.1927967795
+  ],
+  [
+   19.71,
+   124882.10744188318
+  ],
+  [
+   22.63,
+   124527.56032386326
+  ],
+  [
+   44.99,
+   124370.06868610892
+  ]
+ ],
+ "primal_dual_integral": 262.27,
+ "hook_cpu_s": {
+  "separate": 0.001,
+  "branch": 0.013
+ },
+ "hook_cpu_total_s": 0.013,
+ "pause_wall_s": [],
+ "pause_wall_total_s": 0,
+ "process_cpu_s": 61.1,
+ "total_wall_s": 61.5,
+ "seed": 0,
+ "time_limit": 60.0,
+ "clock": "cpu",
+ "instance": "ls_15_30_s1",
+ "policy": "noop"
+}
