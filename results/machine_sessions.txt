@@ -1,6 +1,6 @@
-host: node2503
-date: Sun Nov 22 21:19:05 EST 2026
+host: node1622
+date: Mon Nov 23 12:16:38 EST 2026
 jobs: 32
-CPU(s):              192
-Model name:          AMD EPYC 9474F 48-Core Processor
-slurm job: 30129757, cpus: 40
+CPU(s):              384
+Model name:          AMD EPYC 9654 96-Core Processor
+slurm job: 30209028, cpus: 40
