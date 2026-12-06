@@ -194,7 +194,7 @@ reuses the policy, and inside a session, it becomes small next to solves that ta
 \subsection{Experiments}\label{sec:experiments}
 
 \textbf{Agent sessions.} An agent works inside one solve of \texttt{s1} (seed 0) and produces a final policy,
-a transcript, notes with forecasts, and every policy version. Sessions are expensive and stochastic, so a single session shows what the agent does, not whether it reliably helps; that is what the replays below measure.
+a transcript, notes, and every policy version. Sessions are expensive and stochastic, so a single session shows what the agent does, not whether it reliably helps; that is what the replays below measure.
 
 \textbf{Frozen-policy replay.} The main quantitative evidence replays policies \emph{without} the agent, over 10 solver seeds on each of the six instances, five of which no agent saw. Arms are added one element at a time (\cref{tab:arms}), so each element's contribution is measured separately. We report medians of paired differences to default SCIP with bootstrap 95\% intervals, and compare them with a noise floor: the interquartile range of default SCIP across seeds. Outcomes are the final gap and the dual bound, and, for policies with a heuristic, SCIP's primal-dual integral, the area under the gap-over-time curve in percent-seconds~\cite{berthold2013measuring}, which rewards both good bounds and finding them early. The cut arms ran together in one job on one node; the session policies ran in a second experiment with their own default-SCIP baseline.
 
@@ -333,7 +333,7 @@ All & 18 known solutions & 11,544 & -- & 0 \\
 
 \subsection{The primal side is where the agent helped}\label{sec:res-primal}
 
-Since the agent's cuts could not improve on SCIP's bound, we asked whether it could help on the other side of the gap, by finding better solutions. So, we gave the agent a heuristic hook and ran two independent sessions, A and B, on \texttt{s1} with the same fixed prompt, asking each to work on both the primal and the dual side. Both followed the same arc. At the first pause each recognized lot sizing, added exact \lS{} separation, and, by computing the \lS{} closure itself, found that SCIP's root cuts already beat it. Each then wrote a fix-and-optimize heuristic: keep SCIP's incumbent, free the setups of a window of periods or a group of items, and solve that sub-MIP with HiGHS inside the hook under a CPU cap. At later pauses, both moved CPU toward the heuristic and to larger neighborhoods as the small ones stopped improving. Neither changed branching.
+Since the agent's cuts could not improve on SCIP's bound, we asked whether it could help on the other side of the gap, by finding better solutions. So, we gave the agent a heuristic hook and ran two independent sessions, A and B, on \texttt{s1} with the same fixed prompt, asking each to work on both the primal and the dual side. Both followed the same arc. At the first pause, each recognized lot sizing, added exact \lS{} separation, and, by computing the \lS{} closure itself, found that SCIP's root cuts already beat it. Each then wrote a fix-and-optimize heuristic: keep SCIP's incumbent, free the setups of a window of periods or a group of items, and solve that sub-MIP with HiGHS inside the hook under a CPU cap. At later pauses, both moved CPU toward the heuristic and to larger neighborhoods as the small ones stopped improving. Neither changed branching.
 
 \begin{figure}[t]
 \centering
@@ -365,35 +365,11 @@ PDI: primal-dual integral (\%$\cdot$s, lower is better).}
 \label{tab:sessions}
 \end{table}
 
-\Cref{fig:sessions} and \cref{tab:sessions} show the result. At the first pause both sessions stood at a
-2.44\% gap, the same solve up to that point. Afterwards the agent's heuristic produced every improving
-solution in both sessions: SCIP accepted all 8 and all 9 of the solutions they submitted. Both ended with a
-better solution than default SCIP on the same seed (124,068 and 124,005 vs 124,370; the best known is 123,840) and a smaller gap. The
-dual bound moved by at most 80 during the sessions and ended \emph{below} default SCIP's, because the
-heuristic used half of the CPU budget and the tree reached only about a quarter as many nodes. The
-primal-dual integral improved only slightly (257 and 250 vs 262).
+\Cref{fig:sessions} and \cref{tab:sessions} show the result. At the first pause, both sessions stood at a 2.44\% gap, the same solve up to that point. Afterwards, the agent's heuristic produced every improving solution in both sessions, and SCIP accepted all 8 and all 9 of the solutions they submitted. Both ended with a better solution than default SCIP on the same seed (124,068 and 124,005 vs 124,370; the best known is 123,840) and a smaller gap. The dual bound moved by at most 80 during the sessions and ended \emph{below} default SCIP's, because the heuristic used half of the CPU budget and the tree reached only about a quarter as many nodes. The primal-dual integral improved only slightly (257 and 250 vs 262).
 
-\textbf{A session is an adaptive schedule; its final policy is not.} The final versions run the large,
-expensive neighbourhoods from the first second; the sessions switched to them only after 45\,s, once the
-small ones were exhausted. Replayed from the start on the same seed, both final policies still end with a
-better solution than default SCIP, but with a much \emph{worse} primal-dual integral (361 and 363 vs 262).
-Replaying a final policy measures something different from the session that wrote it.
+\textbf{A session adapts over time; its final policy does not.} During the sessions, the agents started with small, cheap neighborhoods and switched to large, expensive ones only after about 45\,s, once the small ones stopped improving. The final policy files keep only the last version, so when replayed from the start, they run the expensive neighborhoods from the first second. On the same seed, both final policies still end with a better solution than default SCIP, but they find it later, so their primal-dual integral is much \emph{worse} (361 and 363 vs 262). Part of what the agent contributed was therefore \emph{when} to use each neighborhood, and replaying only the final code does not capture that.
 
-\textbf{Forecasts.} At each pause the agents gave 80\% intervals for the next pause's primal and dual bound.
-8 of 12 intervals contained the realized value (A 5 of 6, B 3 of 6), against 80\% nominal; most misses were
-on the dual bound.
-
-\textbf{Replaying the final policies.} Two sessions on one seed of one instance show the mechanism, not an
-effect. \Cref{tab:replay} replays both final policies without the agent on all six instances, 10 seeds each,
-next to default SCIP. Session A's heuristic transfers to instances the agents never saw: its best solution is
-better than default SCIP's in 42 of 60 paired runs, by a median of 122, and it ends a median 0.085\% above
-the best known solution, against 0.197\% for default SCIP. The gain is largest on the hardest instance,
-\texttt{s2}, where the policies of both sessions found, in three of their 20 runs, better solutions within
-60\,s than default SCIP found in 2 hours (124,902 vs 124,986). Session B's heuristic improves the solution in
-only half the runs. Both pay on the dual side: the heuristic takes about half of the budget, the tree
-explores 72--73\% fewer nodes, and the final dual bound drops by a median of 31 and 55. The primal-dual
-integral is worse for both, as in the single-seed replay, because the final policies run their largest
-neighbourhoods from the start.
+\textbf{Replaying the final policies.} Two sessions on one seed of one instance show how the agent works, but not whether its heuristics help in general. To test that, \cref{tab:replay} replays both final policies without the agent on all six instances, 10 seeds each, against default SCIP on the same seeds. Session A's heuristic helps, including on the five instances no agent saw. It finds a better solution than default SCIP in 42 of 60 paired runs, by a median of 122, and its median solution is 0.085\% above the best known, against 0.197\% for default SCIP. The gain is largest on \texttt{s2}, the hardest instance: in 3 of the 20 runs of the two session policies, they found a better solution within 60\,s than default SCIP found in 2 hours (124,902 vs 124,986). Session B's heuristic, by contrast, finds a better solution in only half of the runs. Both heuristics come at a cost on the dual side. They take about half of the CPU budget, so the search tree explores 72--73\% fewer nodes and the final dual bound drops by a median of 31 (A) and 55 (B). Their primal-dual integral is also worse, as in the single-seed replay, because the final policies run their largest neighborhoods from the start.
 
 \begin{table}[t]
 \centering
