@@ -394,21 +394,9 @@ bound is better. Default SCIP's median PDI is 162.}
 
 \subsection{Incremental benchmark}\label{sec:res-bench}
 
-\Cref{tab:bench} and \cref{fig:bench} replay the three cut policies without the agent over all six
-instances and 10 seeds each, 240 solves in total including default SCIP. None of them changes the outcome.
-Each arm's median change in the final dual bound is between $-8$ and $-2$, with a 95\% interval that
-contains zero, and each is small next to default SCIP's own seed-to-seed spread (interquartile range 21--55
-per instance, median 34.5). Each arm raises the dual bound in fewer than half of the 60 paired runs
-(24--29), and per instance the median changes range from $-32$ to $+9$. The final gaps are slightly larger
-than default SCIP's (median 0.94--1.00\% vs 0.91\%), and so are the best solutions found: 0.26--0.28\% above
-the best known solution, against 0.21\% for default SCIP.
+\Cref{tab:bench} and \cref{fig:bench} replay the three cut policies without the agent over all six instances and 10 seeds each, 240 solves in total including default SCIP. None of them changes the outcome. Each arm's median change in the final dual bound is between $-8$ and $-2$, with a 95\% interval that contains zero, and each is small next to default SCIP's own seed-to-seed spread (interquartile range 21--55 per instance, median 34.5). Each arm raises the dual bound in fewer than half of the 60 paired runs (24--29), and per instance the median changes range from $-32$ to $+9$. The final gaps are slightly larger than default SCIP's (median 0.94--1.00\% vs 0.91\%), and so are the best solutions found: 0.26--0.28\% above the best known solution, against 0.21\% for default SCIP.
 
-What the cut arms do change is how far the tree gets. Separating \lS{} cuts at every node takes only 2.8\% of
-the budget in hook time, but the median run adds 13,950 cuts and explores 24\% fewer nodes, most likely
-because every node's LP grows with the added rows. Window cuts spend 10.3\% of the budget on subproblems for
-a median of 7 cuts, and explore 15\% fewer nodes. This is the root-node result of
-\cref{sec:res-closure,sec:res-implied} carried through the tree: cuts that SCIP's relaxation almost implies
-near its optimum do not move the bound later in the search either, and they still cost time.
+What the cut arms do change is how far the tree gets. Separating \lS{} cuts at every node takes only 2.8\% of the budget in hook time, but the median run adds 13,950 cuts and explores 24\% fewer nodes, most likely because every node's LP grows with the added rows. Window cuts spend 10.3\% of the budget on subproblems for a median of 7 cuts, and explore 15\% fewer nodes. This is the root-node result of \cref{sec:res-closure,sec:res-implied} carried through the tree: cuts that SCIP's relaxation almost implies near its optimum do not move the bound later in the search either, and they still cost time.
 
 \begin{table}[t]
 \centering
@@ -441,24 +429,12 @@ range across seeds.}
 \label{fig:bench}
 \end{figure}
 
-\textbf{Facility location.} On the second family the agent's cover and cardinality cuts make no difference
-either. Default SCIP solves all 20 runs to optimality, in a median of 10.3\,s and 7.8\,s on the two
-instances, and so does the agent's policy, which is slower on the same seed by a median of 0.5\,s and 0.3\,s
-and spends about 0.4\,s in its hooks. It explores fewer nodes on the tighter instance (142 vs 211) but not
-on the looser one (172 vs 177). In the pilot, SCIP found the optimum at the root and the LP already implied
-the agent's capacity cuts, so most of the work was proving the bound.
+\textbf{Facility location.} On the second family, the agent's cover and cardinality cuts make no difference either. Default SCIP solves all 20 runs to optimality, in a median of 10.3\,s and 7.8\,s on the two instances, and so does the agent's policy, which is slower on the same seed by a median of 0.5\,s and 0.3\,s and spends about 0.4\,s in its hooks. It explores fewer nodes on the tighter instance (142 vs 211) but not on the looser one (172 vs 177). In the pilot, SCIP found the optimum at the root and the LP already implied the agent's capacity cuts, so most of the work was proving the bound.
 
 \subsection{What the LLM costs}\label{sec:res-overhead}
+\Cref{tab:overhead} reports the costs of \cref{sec:cost}. Agent code is charged inside the budget: cut separation is cheap (0.1--0.2\,s per session), while the fix-and-optimize heuristics used 28--30\,s, half of the 60\,s budget, by the agents' own caps. That is the main reason the sessions explored about a quarter of default SCIP's nodes. In the benchmark, separating \lS{} cuts at every node costs only 2.8\% of the budget in hook time but 24\% of the nodes (\cref{sec:res-bench}).
 
-\Cref{tab:overhead} reports the costs of \cref{sec:cost}. Agent code is charged inside the budget: cut
-separation is cheap (0.1--0.2\,s per session), while the fix-and-optimize heuristics used 28--30\,s, half of
-the 60\,s budget, by the agents' own caps. That is the main reason the sessions explored about a quarter of
-default SCIP's nodes. In the benchmark, separating \lS{} cuts at every node costs only 2.8\% of the budget in hook time but
-24\% of the nodes (\cref{sec:res-bench}).
-
-The LLM's own time is not charged, and on these instances it dominates: the solve waited 407\,s and 315\,s
-for the agent, 5--7 times the 60\,s solve. The first pause is the longest (210--240\,s) because the agent has
-to understand the model; later pauses took 39--101\,s. Each session used about 120k tokens and 24--26 tool calls.
+The LLM's own time is not charged, and on these instances it dominates: the solve waited 407\,s and 315\,s for the agent, 5--7 times the 60\,s solve. The first pause is the longest (210--240\,s) because the agent has to understand the model; later pauses took 39--101\,s. Each session used about 120k tokens and 24--26 tool calls.
 
 \begin{table}[t]
 \centering
@@ -482,13 +458,7 @@ Tokens & not charged & 117k & 121k \\
 \label{tab:overhead}
 \end{table}
 
-So the assumption of \cref{sec:cost} does not hold for a single 60-second solve. It is reasonable in two
-settings: when a policy written once is reused on many solves of the same family, which is what our replays
-measure, and when solves take hours, so that a few minutes per pause is small. We expect the agent's benefit,
-if any, to show more on larger instances, where SCIP's default heuristics struggle and pauses are cheap
-relative to the solve. The replay gives one hint in that direction: the largest primal gains came on
-\texttt{s2}, the instance default SCIP finds hardest (\cref{sec:res-primal}). Our results do not show it on
-larger instances; that is the first experiment we would run next (\cref{sec:next}).
+So the assumption of \cref{sec:cost} does not hold for a single 60-second solve. It is reasonable in two settings: when a policy written once is reused on many solves of the same family, which is what our replays measure, and when solves take hours, so that a few minutes per pause is small. We expect the agent's benefit, if any, to show more on larger and more complex instances, where SCIP's default heuristics struggle and pauses are cheap relative to the solve. The replay gives one hint in that direction: the largest primal gains came on \texttt{s2}, the instance default SCIP finds hardest (\cref{sec:res-primal}). Our results do not show it on larger instances; that is the first experiment we would run next (\cref{sec:next}).
 
 % ---------------------------------------------------------------------------------------------------------
 \section{Impact}\label{sec:impact}
@@ -508,10 +478,16 @@ improved the incumbent repeatedly. Specifically:
   \item \textbf{Report the LLM's time separately} from the solver's, and replay the agent's code without the
   agent before crediting it with an effect.
 \end{itemize}
-The overlap and implication tests are also a simple check of whether any new cut family adds anything,
-whether a human or an LLM wrote it. More broadly, our harness, fairness rules and overlap tests lay a
-foundation for future work on developing solvers with LLM agents, whether the goal is faster solves or
-better solutions.
+
+Our results also point to a longer-term use. Given only an unlabeled matrix, the agent recognized the
+structure of the problem and wrote the cuts and heuristics a specialist would choose for it. On lot sizing,
+a well-studied class, those were known methods that SCIP already largely covers. On less understood problem
+classes, where no specialist method exists and a general-purpose solver has nothing tailored to the
+structure, the same ability could matter more. As LLMs become more capable, we expect agents to propose cuts
+and heuristics for such problems that solvers do not yet have; certificates and implication tests like ours
+are what would show whether those proposals are valid and useful. More broadly, our harness, fairness rules,
+and overlap tests lay a foundation for future work on developing solvers with LLM agents, whether the goal
+is faster solves or better solutions.
 
 % ---------------------------------------------------------------------------------------------------------
 \section{Limitations and next steps}\label{sec:next}
