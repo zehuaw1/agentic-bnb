@@ -92,10 +92,9 @@ The parameters are the demand $d_{it}$ for item $i$ in period $t$; the setup cos
 \section{Approach}\label{sec:method}
 
 \subsection{An agent in the loop}
+Our \emph{harness} is the program that runs SCIP, connects it to the agent's code, and pauses and resumes the solve (\cref{fig:harness}). The agent's code lives in one file, \texttt{policy.py}, which defines four Python functions that SCIP calls during the solve; we call them \emph{hooks}. \texttt{separate} returns cuts and is called at every LP round of every node; \texttt{branch} may choose a branching variable; \texttt{heuristic} returns candidate solutions, which SCIP checks for feasibility before keeping any; and \texttt{probe} returns diagnostics for the agent to read at the next pause. Cuts are added as global constraints, so they apply throughout the search tree. If a hook raises an error, the harness logs it and skips that call, so a buggy policy can waste time but cannot corrupt the solve.
 
-\Cref{fig:harness} shows the harness. SCIP calls four Python functions from a file the agent owns, \texttt{policy.py}: \texttt{separate} returns cuts, called at every LP round of every node; \texttt{branch} may choose a branching variable; \texttt{heuristic} returns candidate solutions, which SCIP checks for feasibility (\texttt{trySol}) before keeping one; \texttt{probe} returns diagnostics for the agent. Cuts enter as global rows. If a hook raises an error, the harness logs it and skips that call, so a buggy policy loses work but cannot corrupt the solve.
-
-The solve pauses when SCIP's clock reaches 25, 50, and 75\% of the budget, so every policy gets the same three pauses however fast it processes nodes. At each pause, the harness writes a dump: bounds and gap, SCIP's full statistics, the node log, open nodes, the incumbent, and the root LP's values and duals. The agent reads the dump, edits \texttt{policy.py}, and signals the harness, which reloads the file and resumes the same solve. The agent may read only the dump, its own files, and the harness source, may not change SCIP's parameters, and must run anything that affects the solve inside a hook, where SCIP's CPU clock charges it. Our agents are Claude Opus 5.5 coding agents (Anthropic), started with a fixed prompt and no notes on this project's earlier results.
+The solve pauses when SCIP's CPU clock reaches 25, 50, and 75\% of the budget, so every policy is paused at the same points in time, regardless of how fast it processes nodes. At each pause, the harness saves a snapshot of the solver state: the bounds and gap, SCIP's full statistics, the node log, the open nodes, the best solution so far, and the root LP's values and duals. The agent reads the snapshot, edits \texttt{policy.py}, and signals the harness, which reloads the file and resumes the same solve. Three rules keep the comparison fair: the agent may read only the snapshot, its own files, and the harness source; it may not change SCIP's parameters; and anything that affects the solve must run inside a hook, so that its time counts against the CPU budget. Our agents are Claude Opus 5.5 coding agents (Anthropic), started with a fixed prompt and no notes on this project's earlier results.
 
 \begin{figure}[t]
 \centering
@@ -150,22 +149,19 @@ $y_{ip}=1$. Its term contributes $D_{pl}$, and summing \eqref{eq:bal} from $k$ t
 $s_{i,k-1}+\sum_{t\in S,\,t<p} x_{it} \ge D_{k,p-1}$; the two add up to $D_{kl}$. $\square$
 The proof uses only item $i$'s rows \eqref{eq:bal}--\eqref{eq:setup}, so it holds in the full model.
 
-The second family, \emph{Lagrangian time-window cuts}, bounds the cost inside a window of periods
-$[k,l]$: for any multipliers $\pi,\rho$,
+The second family, \emph{Lagrangian time-window cuts}, bounds the cost inside a window of periods $[k,l]$. It prices the stock entering the window at $\pi_i$ per unit and the stock leaving it at $\rho_i$: for any such prices,
 \begin{multline*}
 \textstyle\sum_{i}\sum_{t=k}^{l}(f_i y_{it}+h_i s_{it}) \\
 + \textstyle\sum_i \pi_i s_{i,k-1} - \sum_i \rho_i s_{il} \;\ge\; \underline{z}(k,l,\pi,\rho),
 \end{multline*}
-where $\underline{z}$ is a lower bound on the \emph{window subproblem}: the same objective minimized subject
-to all of the model's rows for periods $k..l$, with entry stock free. Any feasible solution restricted to the
+where $\underline{z}$ is a lower bound on the minimum of the left-hand side over the \emph{window subproblem}: all of the model's constraints for periods $k$ to $l$, with the entering stock free. Any feasible solution restricted to the
 window is feasible for the subproblem, so the cut holds; the multipliers affect its strength, not its
 validity. The code uses SCIP's proven \emph{dual} bound for $\underline{z}$, not its best solution, so a
 subproblem stopped by its time limit still gives a valid cut.
 
-\textbf{2. A computational certificate for each cut.} For an \lS{} cut on item $i$, we maximize its violation over item $i$'s single-item set (rows \eqref{eq:bal}--\eqref{eq:setup}, $y$ binary). That set contains the projection of every feasible solution, so a maximum $\le 0$ proves the cut valid; each such MIP has 90 variables and solves in milliseconds. For a window cut we re-solve its subproblem to optimality and check that the cut's right-hand side is at most the proven bound. For any cut, with or without a written proof, the generic certificate is one MIP: maximize the violation over the full model; a dual bound $\le 0$ is a proof and a feasible point with positive violation is a counterexample. This costs a full MIP solve, so we run it on a random sample of each family.
+\textbf{2. A computational certificate for each cut.} For an \lS{} cut on item $i$, we solve a small MIP that maximizes the cut's violation over all plans for item $i$ alone (constraints \eqref{eq:bal}--\eqref{eq:setup} for that item, $y$ binary). Any feasible plan for the full model, restricted to item $i$, is one of these plans, so a maximum $\le 0$ proves the cut valid. Each such MIP has 90 variables and solves in milliseconds. For a window cut, we re-solve its subproblem to optimality and check that the cut's right-hand side is at most the proven bound. For any cut, with or without a written proof, the generic certificate is one MIP: maximize the violation over the full model; a dual bound $\le 0$ is a proof and a feasible point with positive violation is a counterexample. This costs a full MIP solve, so we run it on a random sample of each family.
 
 \textbf{3. A check against known solutions.} No cut may remove any feasible solution SCIP found. This shows only that a cut keeps the solutions we know, not that it is valid, so we never use it as the argument.
-
 
 \subsection{Measuring overlap with SCIP}\label{sec:overlap}
 
@@ -188,17 +184,17 @@ SCIP's process; \emph{throughput loss}, the nodes the solve no longer reaches be
 \emph{LLM time}, the wall-clock time the solve waits at pauses, which the budget does not charge because
 SCIP's clock is stopped, plus the tokens the agent uses.
 
-\textbf{Our assumption.} For the in-solver comparison we assume LLM inference time is negligible next to
+\textbf{Our assumption.} For the in-solver comparison, we assume LLM inference time is negligible next to
 solving time, and charge only hook CPU. On our 60-second instances, this is not true (\cref{sec:res-overhead}),
 so we state why it is still the right comparison. The LLM's time is a fixed cost per pause that does not grow
 with the instance. And what the agent produces is ordinary code: every replay in our benchmark runs it with
 no LLM calls. The LLM's cost is therefore paid once per instance family and amortized over every solve that
-reuses the policy, and inside a session it becomes small next to solves that take hours.
+reuses the policy, and inside a session, it becomes small next to solves that take hours.
 
 \subsection{Experiments}\label{sec:experiments}
 
 \textbf{Agent sessions.} An agent works inside one solve of \texttt{s1} (seed 0) and produces a final policy,
-a transcript, notes with forecasts, and every policy version. Sessions are expensive and stochastic, so here, one session is an anecdote.
+a transcript, notes with forecasts, and every policy version. Sessions are expensive and stochastic, so a single session shows what the agent does, not whether it reliably helps; that is what the replays below measure.
 
 \textbf{Frozen-policy replay.} The main quantitative evidence replays policies \emph{without} the agent, over 10 solver seeds on each of the six instances, five of which no agent saw. Arms are added one element at a time (\cref{tab:arms}), so each element's contribution is measured separately. We report medians of paired differences to default SCIP with bootstrap 95\% intervals, and compare them with a noise floor: the interquartile range of default SCIP across seeds. Outcomes are the final gap and the dual bound, and, for policies with a heuristic, SCIP's primal-dual integral (the time integral of the relative gap, in \%$\cdot$s; cf.~\cite{berthold2013measuring}), which rewards both good bounds and finding them early. The cut arms ran together in one job on one node; the session policies ran in a second experiment with their own default-SCIP baseline.
 
