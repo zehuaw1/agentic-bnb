@@ -125,8 +125,7 @@ The solve pauses when SCIP's CPU clock reaches 25, 50, and 75\% of the budget, s
     \node[wait, anchor=north] at (\t,-1.55) {\w};
 \end{tikzpicture}}
 \caption{The harness. SCIP solves the instance and calls the agent's policy (\texttt{separate},
-\texttt{branch}, \texttt{heuristic}) at every node. At each pause SCIP's clock stops; the agent reads a dump
-of the solver state and edits its policy, and the same solve resumes with the new version. Wait times are
+\texttt{branch}, \texttt{heuristic}) at every node. At each pause SCIP's clock stops; the agent reads a snapshot of the solver state and edits its policy, and the same solve resumes with the new version. Wait times are
 from the two sessions of \cref{sec:res-primal}.}
 \label{fig:harness}
 \end{figure}
@@ -142,10 +141,11 @@ inequality~\cite{barany1984strong} is
 s_{i,k-1} + \textstyle\sum_{t\in S} x_{it} + \sum_{t\in\{k..l\}\setminus S} D_{tl}\, y_{it} \;\ge\; D_{kl}.
 \label{eq:ls}
 \end{equation}
+In words: the demand of item $i$ in periods $k$ to $l$ must be met by stock entering period $k$, by production in the periods of $S$, or by a setup in some other period $t$ of the window, which can then produce the whole remaining demand $D_{tl}$.
 \emph{Proof.} Fix a feasible solution. If $y_{it}=0$ for every $t\notin S$, then $x_{it}=0$ there by
 \eqref{eq:setup}, and summing \eqref{eq:bal} from $k$ to $l$ gives
 $s_{i,k-1}+\sum_{t\in S}x_{it} = D_{kl}+s_{il} \ge D_{kl}$. Otherwise, let $p$ be the first $t\notin S$ with
-$y_{ip}=1$. Its term contributes $D_{pl}$, and summing \eqref{eq:bal} from $k$ to $p-1$ gives
+$y_{ip}=1$. Its term contributes $D_{pl}$. Before $p$, every period outside $S$ has no setup and hence no production, so summing \eqref{eq:bal} from $k$ to $p-1$ gives
 $s_{i,k-1}+\sum_{t\in S,\,t<p} x_{it} \ge D_{k,p-1}$; the two add up to $D_{kl}$. $\square$
 The proof uses only item $i$'s rows \eqref{eq:bal}--\eqref{eq:setup}, so it holds in the full model.
 
@@ -155,7 +155,7 @@ The second family, \emph{Lagrangian time-window cuts}, bounds the cost inside a 
 + \textstyle\sum_i \pi_i s_{i,k-1} - \sum_i \rho_i s_{il} \;\ge\; \underline{z}(k,l,\pi,\rho),
 \end{multline*}
 where $\underline{z}$ is a lower bound on the minimum of the left-hand side over the \emph{window subproblem}: all of the model's constraints for periods $k$ to $l$, with the entering stock free. Any feasible solution restricted to the
-window is feasible for the subproblem, so the cut holds; the multipliers affect its strength, not its
+window is feasible for the subproblem, so the cut holds; the prices affect its strength, not its
 validity. The code uses SCIP's proven \emph{dual} bound for $\underline{z}$, not its best solution, so a
 subproblem stopped by its time limit still gives a valid cut.
 
@@ -196,7 +196,7 @@ reuses the policy, and inside a session, it becomes small next to solves that ta
 \textbf{Agent sessions.} An agent works inside one solve of \texttt{s1} (seed 0) and produces a final policy,
 a transcript, notes with forecasts, and every policy version. Sessions are expensive and stochastic, so a single session shows what the agent does, not whether it reliably helps; that is what the replays below measure.
 
-\textbf{Frozen-policy replay.} The main quantitative evidence replays policies \emph{without} the agent, over 10 solver seeds on each of the six instances, five of which no agent saw. Arms are added one element at a time (\cref{tab:arms}), so each element's contribution is measured separately. We report medians of paired differences to default SCIP with bootstrap 95\% intervals, and compare them with a noise floor: the interquartile range of default SCIP across seeds. Outcomes are the final gap and the dual bound, and, for policies with a heuristic, SCIP's primal-dual integral (the time integral of the relative gap, in \%$\cdot$s; cf.~\cite{berthold2013measuring}), which rewards both good bounds and finding them early. The cut arms ran together in one job on one node; the session policies ran in a second experiment with their own default-SCIP baseline.
+\textbf{Frozen-policy replay.} The main quantitative evidence replays policies \emph{without} the agent, over 10 solver seeds on each of the six instances, five of which no agent saw. Arms are added one element at a time (\cref{tab:arms}), so each element's contribution is measured separately. We report medians of paired differences to default SCIP with bootstrap 95\% intervals, and compare them with a noise floor: the interquartile range of default SCIP across seeds. Outcomes are the final gap and the dual bound, and, for policies with a heuristic, SCIP's primal-dual integral, the area under the gap-over-time curve in percent-seconds~\cite{berthold2013measuring}, which rewards both good bounds and finding them early. The cut arms ran together in one job on one node; the session policies ran in a second experiment with their own default-SCIP baseline.
 
 \begin{table}[t]
 \centering
@@ -221,25 +221,11 @@ Session A, B & Final policies of the two sessions: \lS{} cuts plus fix-and-optim
 
 \subsection{The agent reads the structure}\label{sec:res-structure}
 
-Given only the MPS file of \texttt{s1}, a fresh agent identified the production, setup and inventory
-columns, the balance, setup and capacity rows, and wrote exact \lS{} separation. Told in a second round to
-use the instance's numbers, it found two facts we had not told it: items do not interact in pairs (solving
-item pairs exactly gave exactly the sum of single-item optima), and capacity is saturated in 20 of 30
-periods at the root LP. It then built the time-window cuts, which couple items through capacity. Access to
-the data changed \emph{what} the agent wrote. However, neither round changed the outcome: in pilot replays on three
-seeds, the \lS{} policy won one seed and lost two, and the window policy tied default SCIP's dual bound
-(mean 122,801 vs 122,800) while spending 6--8\,s, 11--14\% of the budget, on window subproblems. We explain why in the rest of this section.
+Given only the MPS file of \texttt{s1}, a fresh agent identified the production, setup and inventory columns, the balance, setup and capacity rows, and wrote exact \lS{} separation. Told in a second round to use the instance's numbers, it found two facts we had not told it: items do not interact in pairs (solving item pairs exactly gave exactly the sum of single-item optima), and capacity is saturated in 20 of 30 periods at the root LP. It then built the time-window cuts, which couple items through capacity. Having access to the data changed \emph{what} the agent wrote. However, neither round changed the outcome: in pilot replays on three seeds, the \lS{} policy won one seed and lost two, and the window policy tied default SCIP's dual bound (mean 122,801 vs 122,800) while spending 6--8\,s, 11--14\% of the budget, on window subproblems. We explain why in the rest of this section.
 
 \subsection{SCIP's generic cuts already cover the \lS{} closure}\label{sec:res-closure}
 
-\Cref{tab:closure} compares root bounds. With SCIP's own separators off, the agent's \lS{} cuts recover
-99.6--99.8\% of the bound improvement that SCIP's generic cuts achieve, on every instance. So the agent
-reproduces almost everything SCIP finds, from the cut family a lot-sizing specialist would write first. But
-SCIP's cuts are still slightly stronger, and forcing every violated agent cut in on top of SCIP's
-\emph{lowers} SCIP's root bound on all six instances (on \texttt{s1}: 122,414 vs 122,594): the extra rows
-crowd the LP and change which cuts SCIP's own separators find and keep. After SCIP's root, exact separation
-still finds violated \lS{} inequalities for 1--87 (item, horizon) pairs per instance, but by at most 9.8
-units, and usually by less than 2.
+\Cref{tab:closure} compares root bounds. With SCIP's own separators off, the agent's \lS{} cuts recover 99.6--99.8\% of the bound improvement that SCIP's generic cuts achieve, on every instance. Thus, the agent reproduces almost everything SCIP finds, from the cut family a lot-sizing specialist would write first. But SCIP's cuts are still slightly stronger, and forcing every violated agent cut in on top of SCIP's \emph{lowers} SCIP's root bound on all six instances (on \texttt{s1}: 122,414 vs 122,594): the extra rows crowd the LP and change which cuts SCIP's own separators find and keep. After SCIP's root, exact separation still finds violated \lS{} inequalities for 1--87 (item, horizon) pairs per instance, but by at most 9.8 units, and usually by less than 2.
 
 \begin{table}[t]
 \centering
@@ -264,7 +250,7 @@ does not depend on $z^*$.}
 \end{table}
 
 \subsection{Not implied, but not useful for the bound}\label{sec:res-implied}
-If SCIP's cuts are stronger, are the agent's cuts simply implied by them? We found that mostly not. We ran the implication test of \cref{sec:overlap} on all 11,459 \lS{} cuts the agent's separator produces on \texttt{s1} (the 11,070 of the pure \lS{} closure plus those found when re-converging after window cuts) and on its window cuts. \Cref{fig:implication} and \cref{tab:implication} show the result.
+We then examined, if SCIP's cuts are stronger, are the agent's cuts simply implied by them? We found that mostly not. We ran the implication test of \cref{sec:overlap} on all 11,459 \lS{} cuts the agent's separator produces on \texttt{s1} (the 11,070 of the pure \lS{} closure plus those found when re-converging after window cuts) and on its window cuts. \Cref{fig:implication} and \cref{tab:implication} show the result.
 
 \begin{itemize}
   \item \textbf{94.3\% are not implied.} 10,803 cuts remove some point of SCIP's relaxation, by a median of
@@ -307,54 +293,21 @@ window cuts); ``max'' is the largest over the cuts in each row.}
 \label{tab:implication}
 \end{table}
 
-\textbf{A worked case.} One \lS{} cut for a single item over an 11-period window has right-hand side 670 and
-12 terms. Somewhere in SCIP's relaxation it is violated by 392 units, more than half its right-hand side, so
-it is far from implied. At SCIP's LP optimum it holds with slack 150, and it still holds with slack 40 at
-every point that costs at most 100 more than the optimum. The points it removes are real but expensive:
-the LP never needs to go there. At the other extreme, the cut most violated at the optimum (by 0.18) covers
-one item over 27 periods; within cost $+100$ it is violated by up to 32. Both cases show the same thing.
+\textbf{A worked case.} One \lS{} cut for a single item over an 11-period window has right-hand side 670 and 12 terms. Somewhere in SCIP's relaxation, it is violated by 392 units, more than half its right-hand side, so it is far from implied. At SCIP's LP optimum it holds with slack 150, and it still holds with slack 40 at every point that costs at most 100 more than the optimum. The points it removes are real but expensive: the LP never needs to go there. At the other extreme, the cut most violated at the optimum (by 0.18) covers one item over 27 periods; within cost $+100$ it is violated by up to 32. Both cases show the same thing.
 
-\textbf{Interpretation.} SCIP's root LP is degenerate: many points share its optimal cost. The agent's cuts
-remove large regions of the relaxation, but near the optimum they remove only points that cost a little
-more, or that violate them by tiny amounts, and the LP can always reach an equally cheap point that
-satisfies all of them. The cuts are \emph{valid, not redundant, but useless for the bound}. Our takeaway for anyone adding a cut family to a solver is that checking whether a cut is implied is not
-enough: 94\% of these cuts pass that check and still leave the bound unchanged. A cut's violation at one LP
-point is a poor guide as well. What predicts a cut's value is whether it removes points near the optimum,
-which the near-optimal version of our implication test measures directly.
+\textbf{Interpretation.} SCIP's root LP is degenerate, and many points share its optimal cost. The agent's cuts remove large regions of the relaxation, but near the optimum, they remove only points that cost a little more, or that violate them by tiny amounts, and the LP can always reach an equally cheap point that satisfies all of them. The cuts are \emph{valid, not redundant, but useless for the bound}. Our takeaway for anyone adding a cut family to a solver is that checking whether a cut is implied is not enough. In our experiment, 94\% of these cuts pass that check and still leave the bound unchanged. A cut's violation at one LP point is a poor guide as well. What actually predicts a cut's value is whether it removes points near the optimum, which the near-optimal version of our implication test measures directly.
 
 \subsection{Why the window cuts are absorbed}\label{sec:res-absorb}
 
-The window cuts show the same effect from the duality side. Starting from the plain LP (bound 36,790), one
-round of window cuts with the agent's multipliers raises the bound to 113,606. A second round finds no
-violated window cut, and starting from the \lS{} closure (122,268), the first round already finds none.
+The window cuts show the same effect from the duality side. Starting from the plain LP (bound 36,790), one round of window cuts with the agent's multipliers raises the bound to 113,606. A second round finds no violated window cut, and starting from the \lS{} closure (122,268), the first round already finds none.
 
-The reason is in the duals. The first round works because the plain LP holds almost no stock at the window
-boundaries, and each cut forces the window's full cost. The LP responds by carrying 200--640 units of stock
-across each boundary. After the cuts enter, the dual prices of the balance rows \eqref{eq:bal} at every
-window boundary are \emph{exactly zero}: the value of boundary stock has moved into the cuts' own dual
-prices. The agent priced boundary stock with the balance-row duals, so its next cuts value that stock at
-zero and their bounds become weak. The correct price adds each cut's dual times its coefficient on the
-boundary stock, as in Lagrangian or Benders pricing. And even with better prices, each cut removes one
-configuration of the 30-dimensional boundary stock, and the LP shifts its stock around it.
+The reason is in the duals. The first round works because the plain LP holds almost no stock at the window boundaries, and each cut forces the window's full cost. The LP responds by carrying 200--640 units of stock across each boundary. After the cuts enter, the dual prices of the balance rows \eqref{eq:bal} at every window boundary are \emph{exactly zero}: the value of boundary stock has moved into the cuts' own dual prices. The agent priced boundary stock with the balance-row duals, so its next cuts value that stock at zero and their bounds become weak. The correct price adds each cut's dual times its coefficient on the boundary stock, as in Lagrangian or Benders pricing. And even with better prices, each cut removes one configuration of the 30-dimensional boundary stock, and the LP shifts its stock around it.
 
-A cut's violation and its bound gain are different things. We also priced the windows by column
-generation (up to 80 iterations per window and round, multipliers bounded by $10^4$). From the plain LP, its
-cuts were violated by up to 5.7 million at the current LP point, yet four rounds raised the bound only from
-36,790 to 42,263, far less than one round with the agent's prices. Column generation converged on 2 of 5
-windows in the first round and on none afterwards, with the multipliers at their bound, so these prices are
-not optimal either; from the \lS{} closure neither pricing finds a violated window cut. The bound gain from a
-cut is the change in the LP's optimal value, set by the cheapest point that satisfies it, and not by how far
-the current point is from it.
+A cut's violation and its bound gain are different things. We also priced the windows by column generation (up to 80 iterations per window and round, multipliers bounded by $10^4$). From the plain LP, its cuts were violated by up to 5.7 million at the current LP point, yet four rounds raised the bound only from 36,790 to 42,263, far less than one round with the agent's prices. Column generation converged on 2 of 5 windows in the first round and on none afterwards, with the multipliers at their bound, so these prices are not optimal either; from the \lS{} closure neither pricing finds a violated window cut. The bound gain from a cut is the change in the LP's optimal value, set by the cheapest point that satisfies it, and not by how far the current point is from it.
 
 \subsection{Every agent cut is certified valid}\label{sec:res-valid}
 
-\Cref{tab:cert} summarizes the certificates of \cref{sec:validity}. All 11,459 \lS{} cuts are proved valid
-by the single-item MIP; the largest bound on any violation is $8\times10^{-11}$. All 78 logged window cuts
-are certified: each right-hand side is at least 0.015 below the re-solved proven bound. All 3,559 cuts
-logged during the two agent sessions of \cref{sec:res-primal} are proved as well, and no cut removes any
-known feasible solution. With SCIP's default tolerances, 9 cuts first appeared violated by up to
-$4\times10^{-4}$, an artifact of setup variables near $10^{-7}$ that SCIP treats as zero; with a feasibility
-tolerance of $10^{-9}$, all of them are proved valid.
+\Cref{tab:cert} summarizes the certificates of \cref{sec:validity}. All 11,459 \lS{} cuts are proved valid by the single-item MIP; the largest bound on any violation is $8\times10^{-11}$. All 78 logged window cuts are certified: each right-hand side is at least 0.015 below the re-solved proven bound. All 3,559 cuts logged during the two agent sessions of \cref{sec:res-primal} are proved as well, and no cut removes any known feasible solution. With SCIP's default tolerances, 9 cuts first appeared violated by up to $4\times10^{-4}$, an artifact of setup variables near $10^{-7}$ that SCIP treats as zero; with a feasibility tolerance of $10^{-9}$, all of them are proved valid.
 
 \begin{table}[t]
 \centering
@@ -380,13 +333,7 @@ All & 18 known solutions & 11,544 & -- & 0 \\
 
 \subsection{The primal side is where the agent helped}\label{sec:res-primal}
 
-We then gave the agent a heuristic hook and ran two independent sessions, A and B, on \texttt{s1} with
-the same fixed prompt, asking each to work on both the primal and the dual side. Both followed the same arc.
-At the first pause each recognized lot sizing, added exact \lS{} separation, and, by computing the \lS{}
-closure itself, found that SCIP's root cuts already beat it. Each then wrote a fix-and-optimize heuristic:
-keep SCIP's incumbent, free the setups of a window of periods or a group of items, and solve that sub-MIP
-with HiGHS inside the hook under a CPU cap. At later pauses, both moved CPU toward the heuristic and to
-larger neighbourhoods as the small ones stopped improving. Neither changed branching.
+Since the agent's cuts could not improve on SCIP's bound, we asked whether it could help on the other side of the gap, by finding better solutions. So, we gave the agent a heuristic hook and ran two independent sessions, A and B, on \texttt{s1} with the same fixed prompt, asking each to work on both the primal and the dual side. Both followed the same arc. At the first pause each recognized lot sizing, added exact \lS{} separation, and, by computing the \lS{} closure itself, found that SCIP's root cuts already beat it. Each then wrote a fix-and-optimize heuristic: keep SCIP's incumbent, free the setups of a window of periods or a group of items, and solve that sub-MIP with HiGHS inside the hook under a CPU cap. At later pauses, both moved CPU toward the heuristic and to larger neighborhoods as the small ones stopped improving. Neither changed branching.
 
 \begin{figure}[t]
 \centering
